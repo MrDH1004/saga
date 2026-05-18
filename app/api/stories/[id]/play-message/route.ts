@@ -70,6 +70,7 @@ export const POST = withDynamicHandler(async (req, context) => {
     playerSetup,
     currentStatus,
     turnCount,
+    model,
   } = body as Record<string, unknown>;
 
   if (typeof userMessage !== "string" || !userMessage.trim()) {
@@ -176,7 +177,8 @@ ${statusBlock}
   // ─────────────────────────────────────────────
 
   try {
-    const rawReply = await askClaude(systemPrompt, userMessage);
+    const modelId = typeof model === "string" ? model : undefined;
+    const rawReply = await askClaude(systemPrompt, userMessage as string, modelId);
     return NextResponse.json({ rawReply });
   } catch (err) {
     console.error("[play-message] Claude 호출 실패:", err);
