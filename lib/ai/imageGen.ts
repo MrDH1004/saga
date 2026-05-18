@@ -2,7 +2,7 @@
 import { askClaude } from "@/lib/ai/claude";
 import { txt2img, type Txt2ImgParams } from "@/lib/ai/sdwebui";
 import { saveMediaImage } from "@/lib/sdStorage";
-import prisma from "@/lib/prisma";
+import { prisma } from "@/lib/prisma";
 
 const TRANSLATE_SYSTEM = `You are a Stable Diffusion prompt engineer.
 Convert the Korean scene description into a concise English prompt for Stable Diffusion.
