@@ -13,8 +13,8 @@ import {
 import { useRouter, useParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import useSWR, { mutate as swrMutate } from "swr";
-import { GENRES } from "@/lib/constants/genres";
 import ImageGenModal from "@/components/ui/ImageGenModal";
+import GenrePicker from "@/components/ui/GenrePicker";
 
 // ─────────────────────────────────────────────
 // 상수
@@ -1289,19 +1289,14 @@ export default function StoryEditPage() {
           <div className="max-w-xl mx-auto px-4 py-6 flex flex-col gap-6">
             {/* 장르 */}
             <div className="flex flex-col gap-2">
-              <span className="text-sm font-medium text-t1">장르 <span className="text-red">*</span></span>
-              <div className="flex flex-wrap gap-2">
-                {GENRES.map((g) => {
-                  const checked = form.genre.includes(g);
-                  return (
-                    <button key={g} type="button" onClick={() => toggleGenre(g)}
-                      className={["text-xs px-3 py-1.5 rounded-full border transition-colors",
-                        checked ? "bg-red/20 border-red/50 text-red font-medium" : "bg-bg2 border-bg3 text-t2 hover:border-t2/50 hover:text-t1"].join(" ")}>
-                      {g}
-                    </button>
-                  );
-                })}
-              </div>
+              <span className="text-sm font-medium text-t1">
+                장르 <span className="text-red">*</span>
+                <span className="ml-1 text-xs text-t2 font-normal">최대 5개</span>
+              </span>
+              <GenrePicker
+                selected={form.genre}
+                onChange={(genres) => setField("genre", genres)}
+              />
             </div>
 
             {/* 태그 */}
