@@ -1,6 +1,7 @@
-// 플레이 세션 상세 조회 / 업데이트 API
-// GET   /api/play-sessions/[id] — 세션 상세 (메시지 포함)
-// PATCH /api/play-sessions/[id] — 세션 업데이트 (상태, 메시지 추가)
+// 플레이 세션 상세 조회 / 업데이트 / 삭제 API
+// GET    /api/play-sessions/[id] — 세션 상세
+// PATCH  /api/play-sessions/[id] — 세션 업데이트 (상태, 메시지 추가)
+// DELETE /api/play-sessions/[id] — 세션 삭제 (본인만)
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withDynamicHandler } from "@/lib/api-handler";
@@ -160,6 +161,32 @@ export const PATCH = withDynamicHandler<{ id: string }>(
         });
       }
     });
+
+    return NextResponse.json({ ok: true });
+  }
+);
+
+// ─────────────────────────────────────────────
+// DELETE /api/play-sessions/[id]
+// ─────────────────────────────────────────────
+export const DELETE = withDynamicHandler<{ id: string }>(
+  async (_req: NextRequest, context) => {
+    const user = await requireAuth();
+    const { id } = await context.params;
+
+    const session = await prisma.playSession.findUnique({
+      where: { id },
+      select: { userId: true },
+    });
+
+    if (!session) {
+      return NextResponse.json({ error: "세션을 찾을 수 없습니다." }, { status: 404 });
+    }
+    if (session.userId !== user.id) {
+      return NextResponse.json({ error: "접근 권한이 없습니다." }, { status: 403 });
+    }
+
+    await prisma.playSession.delete({ where: { id } });
 
     return NextResponse.json({ ok: true });
   }
