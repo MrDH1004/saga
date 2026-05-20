@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
+import SliderField from "@/components/ui/SliderField";
+import SdStatusBadge from "@/components/ui/SdStatusBadge";
+import GeneratingAnimation from "@/components/ui/GeneratingAnimation";
 
 // ─── 타입 ────────────────────────────────────────────────
 type Props = {
@@ -53,80 +56,6 @@ function Icon({ d, size = 16 }: { d: string; size?: number }) {
       aria-hidden="true">
       <path d={d} />
     </svg>
-  );
-}
-
-// ─── 슬라이더 + 숫자 표시 ────────────────────────────────
-function SliderField({
-  label, value, min, max, step = 1,
-  onChange,
-}: {
-  label: string; value: number; min: number; max: number; step?: number;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-1">
-      <div className="flex justify-between items-center">
-        <span className="text-xs text-t2">{label}</span>
-        <span className="text-xs font-mono text-t1 bg-bg3 px-1.5 py-0.5 rounded min-w-[2.5rem] text-center">{value}</span>
-      </div>
-      <input
-        type="range" min={min} max={max} step={step} value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full h-1.5 appearance-none bg-bg3 rounded-full accent-red cursor-pointer"
-      />
-      <div className="flex justify-between text-[10px] text-t2">
-        <span>{min}</span><span>{max}</span>
-      </div>
-    </div>
-  );
-}
-
-// ─── SD 연결 상태 배지 ───────────────────────────────────
-function SdStatusBadge({ status }: { status: "checking" | "ok" | "error" }) {
-  if (status === "checking") {
-    return (
-      <span className="flex items-center gap-1 text-[10px] text-t2 px-2 py-0.5 bg-bg3 rounded-full">
-        <span className="w-1.5 h-1.5 rounded-full bg-t2 animate-pulse" />
-        SD 확인 중
-      </span>
-    );
-  }
-  if (status === "ok") {
-    return (
-      <span className="flex items-center gap-1 text-[10px] text-green-400 px-2 py-0.5 bg-green-400/10 border border-green-400/30 rounded-full">
-        <span className="w-1.5 h-1.5 rounded-full bg-green-400" />
-        SD 연결됨
-      </span>
-    );
-  }
-  return (
-    <span className="flex items-center gap-1 text-[10px] text-red px-2 py-0.5 bg-red/10 border border-red/30 rounded-full">
-      <span className="w-1.5 h-1.5 rounded-full bg-red" />
-      SD 오프라인
-    </span>
-  );
-}
-
-// ─── 생성 중 애니메이션 ──────────────────────────────────
-function GeneratingAnimation() {
-  return (
-    <div className="flex flex-col items-center justify-center gap-4 py-10 px-4">
-      {/* SD 스타일 노이즈→이미지 진행 애니메이션 */}
-      <div className="relative w-32 h-40 rounded-lg overflow-hidden border border-bg3">
-        <div className="absolute inset-0 bg-gradient-to-br from-red/20 via-purple-500/20 to-blue-500/20 animate-pulse" />
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div className="w-8 h-8 border-2 border-red border-t-transparent rounded-full animate-spin" />
-        </div>
-        {/* 스캔라인 효과 */}
-        <div
-          className="absolute inset-x-0 h-0.5 bg-red/50"
-          style={{ animation: "scanline 2s linear infinite" }}
-        />
-      </div>
-      <p className="text-sm text-t2 animate-pulse">이미지를 생성하고 있습니다...</p>
-      <p className="text-xs text-t2">Stable Diffusion이 그리는 중</p>
-    </div>
   );
 }
 
@@ -218,13 +147,6 @@ export default function ImageGenModal({ open, onClose, defaultPrompt = "", onGen
 
   return (
     <>
-      <style>{`
-        @keyframes scanline {
-          0%   { top: 0; }
-          100% { top: 100%; }
-        }
-      `}</style>
-
       {/* 오버레이 — 하단 탭바(z-[60])보다 위 */}
       <div className="fixed inset-0 bg-black/70 z-[65] backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
 

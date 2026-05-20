@@ -15,9 +15,6 @@ import {
 import { buildContextMessages, CONTEXT_WINDOW_SIZE } from "@/lib/memory";
 import { createSSEStream } from "@/lib/ai/sse";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const db = prisma as unknown as any;
-
 type Params = { sessionId: string };
 
 export async function POST(
@@ -76,18 +73,14 @@ export async function POST(
   );
 
   // 캐릭터 정보 + 키워드
-  const character = await db.character.findUnique({
+  const character = await prisma.character.findUnique({
     where: { id: session.characterId },
     select: {
       name: true, description: true, personality: true,
       backgroundStory: true, firstMessage: true, tags: true,
       keywords: { select: { keyword: true, content: true } },
     },
-  }) as {
-    name: string; description: string | null; personality: string | null;
-    backgroundStory: string | null; firstMessage: string | null;
-    tags: string; keywords: Array<{ keyword: string; content: string }>;
-  } | null;
+  });
 
   if (!character) return new Response("Character not found", { status: 404 });
 

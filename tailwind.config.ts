@@ -18,6 +18,15 @@ const config: Config = {
         t1: "var(--t1)",
         t2: "var(--t2)",
       },
+      keyframes: {
+        scanline: {
+          "0%":   { top: "0%" },
+          "100%": { top: "100%" },
+        },
+      },
+      animation: {
+        scanline: "scanline 2s linear infinite",
+      },
     },
   },
   plugins: [

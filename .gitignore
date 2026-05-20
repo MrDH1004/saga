@@ -46,3 +46,7 @@ forge_log.txt
 
 # 생성된 미디어 이미지 (public/media는 배포 시 별도 관리)
 public/media/
+
+# Prisma 임시 스키마 파일
+prisma/schema_out.prisma
+prisma/schema_temp.prisma
