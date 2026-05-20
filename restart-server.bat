@@ -1,9 +1,12 @@
 @echo off
 title SAGA Server Restart
 
-echo [SAGA] Killing existing processes...
-taskkill /F /IM node.exe > nul 2>&1
-taskkill /F /IM tsx.exe > nul 2>&1
+echo [SAGA] 기존 서버 종료 중...
+taskkill /F /IM node.exe    > nul 2>&1
+taskkill /F /IM tsx.exe     > nul 2>&1
+taskkill /F /IM python.exe  > nul 2>&1
+taskkill /F /IM pythonw.exe > nul 2>&1
+echo  [Done] node / SD Forge 프로세스 종료 완료
 timeout /t 2 > nul
 
 echo [SAGA] Restarting server...
