@@ -131,18 +131,42 @@ export const POST = withHandler(async (req: NextRequest) => {
 
   // genre/tags → JSON 문자열로 저장
   try {
-    const created = await prisma.story.create({
-      data: {
-        title: input.title,
-        description: input.description,
-        genre: JSON.stringify(input.genre),
-        tags: JSON.stringify(input.tags),
-        status: input.status,
-        visibility: input.visibility,
-        coverImage: input.coverImage,
-        authorId: user.id,
-      },
-      include: storyDetailInclude,
+    const created = await prisma.$transaction(async (tx) => {
+      const story = await tx.story.create({
+        data: {
+          title: input.title,
+          description: input.description,
+          genre: JSON.stringify(input.genre),
+          tags: JSON.stringify(input.tags),
+          status: input.status,
+          visibility: input.visibility,
+          coverImage: input.coverImage,
+          authorId: user.id,
+          // Phase 1
+          promptTemplate: input.promptTemplate ?? "basic",
+          storyInfo: input.storyInfo ?? undefined,
+          exampleDialogs: input.exampleDialogs ? JSON.stringify(input.exampleDialogs) : undefined,
+          prologue: input.prologue ?? undefined,
+          startContext: input.startContext ?? undefined,
+          playGuide: input.playGuide ?? undefined,
+          // Phase 4
+          tagline: input.tagline ?? undefined,
+        },
+        include: storyDetailInclude,
+      });
+
+      // 기본 챕터 자동 생성 (플레이 버튼 활성화)
+      await tx.chapter.create({
+        data: {
+          storyId: story.id,
+          title: "1화",
+          content: "",
+          orderIndex: 0,
+          isPublished: true,
+        },
+      });
+
+      return story;
     });
 
     return NextResponse.json(

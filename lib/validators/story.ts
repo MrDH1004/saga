@@ -37,11 +37,24 @@ export type CreateStoryInput = {
   status: StoryStatus;
   visibility: StoryVisibility;
   coverImage?: string;
+  // Phase 1
+  promptTemplate?: PromptTemplate;
+  storyInfo?: string;
+  exampleDialogs?: ExampleDialogInput[];
+  prologue?: string;
+  startContext?: string;
+  playGuide?: string;
+  // Phase 4
+  tagline?: string;
 };
 
-// 업데이트는 모든 필드 선택적, description/coverImage는 null 허용 (삭제 의미)
+// 업데이트는 모든 필드 선택적, description/coverImage/Phase1는 null 허용 (삭제 의미)
 export type UpdateStoryInput = Partial<
-  Omit<CreateStoryInput, "description" | "coverImage"> & {
+  Omit<CreateStoryInput,
+    "description" | "coverImage" |
+    "promptTemplate" | "storyInfo" | "exampleDialogs" |
+    "prologue" | "startContext" | "playGuide" | "tagline"
+  > & {
     description: string | null;
     coverImage: string | null;
     // Phase 1
@@ -134,8 +147,8 @@ function validateVisibility(visibility: unknown): StoryVisibility {
 }
 
 function validateCoverImage(coverImage: unknown): string {
-  if (typeof coverImage !== "string" || coverImage.length > 500) {
-    badRequest("coverImage는 최대 500자여야 합니다.", "coverImage");
+  if (typeof coverImage !== "string") {
+    badRequest("coverImage가 올바르지 않습니다.", "coverImage");
   }
   return coverImage;
 }
@@ -305,7 +318,48 @@ export function validateStoryCreate(body: unknown): CreateStoryInput {
     coverImage = validateCoverImage(raw.coverImage);
   }
 
-  return { title, description, genre, tags, status, visibility, coverImage };
+  // Phase 1 (선택)
+  let promptTemplate: PromptTemplate | undefined;
+  if (raw.promptTemplate !== undefined && raw.promptTemplate !== null) {
+    promptTemplate = validatePromptTemplate(raw.promptTemplate);
+  }
+
+  let storyInfo: string | undefined;
+  if (raw.storyInfo !== undefined && raw.storyInfo !== null) {
+    storyInfo = validateStoryInfo(raw.storyInfo);
+  }
+
+  let exampleDialogs: ExampleDialogInput[] | undefined;
+  if (raw.exampleDialogs !== undefined && raw.exampleDialogs !== null) {
+    exampleDialogs = validateExampleDialogs(raw.exampleDialogs);
+  }
+
+  let prologue: string | undefined;
+  if (raw.prologue !== undefined && raw.prologue !== null) {
+    prologue = validatePrologue(raw.prologue);
+  }
+
+  let startContext: string | undefined;
+  if (raw.startContext !== undefined && raw.startContext !== null) {
+    startContext = validateStartContext(raw.startContext);
+  }
+
+  let playGuide: string | undefined;
+  if (raw.playGuide !== undefined && raw.playGuide !== null) {
+    playGuide = validatePlayGuide(raw.playGuide);
+  }
+
+  // Phase 4 (선택)
+  let tagline: string | undefined;
+  if (raw.tagline !== undefined && raw.tagline !== null) {
+    tagline = validateTagline(raw.tagline);
+  }
+
+  return {
+    title, description, genre, tags, status, visibility, coverImage,
+    promptTemplate, storyInfo, exampleDialogs, prologue, startContext, playGuide,
+    tagline,
+  };
 }
 
 /**

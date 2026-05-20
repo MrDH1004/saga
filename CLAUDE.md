@@ -6,6 +6,7 @@
 - 인증: NextAuth.js (ID/PW Credentials, RBAC: USER / ADMIN)
 - AI: Claude CLI (child_process.spawn, 기존 로그인 세션)
 - 실시간: Socket.IO (:3001)
+- 이미지 생성: Stable Diffusion WebUI Forge (:7860)
 - 참고 문서: SAGA_개발에이전트.md
 
 ## 작업 분류 기준
@@ -32,15 +33,152 @@
 - DB: SQLite (Prisma) → 추후 PostgreSQL
 - Auth: NextAuth.js v5, Credentials (ID/PW), RBAC
 - AI: Claude CLI child_process.spawn (기존 로그인 세션)
-- 이미지: Stable Diffusion WebUI(:7860)
+- 이미지 생성: Stable Diffusion WebUI Forge(:7860) — `npm run dev` 시 자동 실행(run_forge.bat)
+
+## 구현 완료 기능 (Phase 1~5)
+
+### Phase 1 — 스토리 설정 고도화
+- `Story` 모델에 `promptTemplate`, `storyInfo`, `exampleDialogs`, `prologue`, `startContext`, `playGuide` 추가
+- WRTN 스타일 스토리 편집기 (`app/(main)/my/stories/[id]/edit/page.tsx`)
+- WRTN 스타일 신규 스토리 생성 (`app/(main)/my/stories/new/page.tsx`)
+- AI 스토리 프로필 생성 (`app/api/ai/story-profile/route.ts`)
+
+### Phase 2 — 커스텀 스탯 시스템
+- `StoryStatDef`, `StatLevel`, `PlayStatValue` 모델
+- 스탯 CRUD API (`app/api/stories/[id]/stats/`)
+- 아이콘 10종 + 색상 9종 + 레벨 구간별 AI 지시문 지원
+
+### Phase 3 — 엔딩 시스템
+- `StoryEnding`, `EndingCondition` 모델
+- 엔딩 CRUD API (`app/api/stories/[id]/endings/`)
+- 등급: N / R / SR / SSR, 스탯 조건 AND/OR 복합 지원
+
+### Phase 4 — 등록·공개 시스템
+- `Story` 모델에 `tagline`, `hashtags`, `maxOutput`, `isAdult`, `target`, `conversationFormat` 추가
+- 플레이 스트리밍 (`app/api/stories/[id]/play-stream/route.ts`)
+- 플레이 프리페치 (`app/api/stories/[id]/play-prefetch/route.ts`) + 캐시 (`lib/play-prefetch-cache.ts`)
+- 채팅 스트리밍 (`app/api/chat/sessions/[sessionId]/stream/route.ts`)
+- 모델 선택 드롭다운 컴포넌트 (`components/ui/ModelDropdown.tsx`)
+
+### Phase 5 — 상황 이미지 미디어 시스템
+- `StoryMedia` 모델 (분류 × 상황 매트릭스)
+- 미디어 CRUD API (`app/api/stories/[id]/media/`)
+- SD 이미지 자동 생성 API (`app/api/stories/[id]/media/generate/route.ts`)
+  - 한국어→영어 번역(Claude) + SD txt2img + DB 저장 통합
+- SD 서버 상태 확인 (`app/api/sd/health/route.ts`)
+
+### UI 개선
+- 선택지를 채팅 로그 하단 인라인으로 이동 (플레이 화면 공간 효율화)
+- 헤더 리팩터 (`components/layout/Header.tsx`)
+
+### 이후 버그 수정 및 개선
+- **ImageGenModal 전면 재설계** (`components/ui/ImageGenModal.tsx`)
+  - SD 스타일 UI: 샘플러 선택, 시드 제어, 비율 프리셋, 스캔라인 생성 애니메이션
+  - SD 연결 상태 배지 (실시간 health 확인)
+  - `samplerName` 파라미터 API 연동 (`app/api/generate/image/route.ts`)
+- **edit 페이지 ImageGenModal 마운트 누락 수정** — import만 되고 JSX 미렌더링 버그
+- **스토리 만들기 3탭 → 7탭 확장** (`app/(main)/my/stories/new/page.tsx`)
+  - 추가 탭: 시작 설정 (프롤로그·AI 시작 상황·플레이 가이드), 스탯 설정, 엔딩 설정, 미디어
+  - 스토리 설정 탭에 프롬프트 템플릿·세계관 정보·전개 예시 추가
+  - FormState에 `promptTemplate`, `storyInfo`, `exampleDialogs`, `prologue`, `startContext`, `playGuide` 추가
+  - handleSubmit에서 신규 필드 API 전송
+- **React Rules of Hooks 위반 수정** (`app/(main)/my/stories/new/page.tsx`)
+  - `if (status === "unauthenticated") return null` 이전에 모든 hook 선언하도록 재구성
+  - 인증 리다이렉트를 `useEffect`로 이동 → Fast Refresh 런타임 에러(탭 7→3→7 깜빡임) 해결
+- **회원가입 비밀번호 최소 길이 제거** (`app/api/auth/register/route.ts`) — 6자 → 1자
+- **coverImage 500자 길이 제한 제거** (`lib/validators/story.ts`) — base64 data URL 지원
 
 ## 핵심 파일
-- lib/auth.ts              NextAuth 설정
-- lib/rbac.ts             requireAuth / requireAdmin / requireOwnerOrAdmin
-- lib/ai/claude.ts        streamClaude / askClaude
-- lib/ai/promptBuilder.ts L1~L6 프롬프트 조립
-- lib/memory.ts           메모리 4요소 로드/저장
-- prisma/schema.prisma    DB 스키마
+```
+lib/auth.ts                  NextAuth 설정
+lib/rbac.ts                  requireAuth / requireAdmin / requireOwnerOrAdmin
+lib/ai/claude.ts             streamClaude / askClaude
+lib/ai/promptBuilder.ts      L1~L6 프롬프트 조립
+lib/ai/imageGen.ts           한국어→영어 번역 + SD txt2img + DB 저장 통합
+lib/ai/sdwebui.ts            SD WebUI HTTP 클라이언트
+lib/memory.ts                메모리 4요소 로드/저장
+lib/sdStorage.ts             base64 PNG → public/media/{storyId}/ 파일 저장
+lib/play-prefetch-cache.ts   플레이 프리페치 인메모리 캐시
+lib/serializers/story.ts     스토리 직렬화
+lib/validators/story.ts      스토리 입력 검증
+prisma/schema.prisma         DB 스키마 (Phase 1~5 반영)
+```
+
+## API Route 목록
+```
+POST   /api/auth/register                      회원가입
+GET    /api/stories                            스토리 목록
+POST   /api/stories                            스토리 생성
+GET    /api/stories/[id]                       스토리 상세
+PATCH  /api/stories/[id]                       스토리 수정
+DELETE /api/stories/[id]                       스토리 삭제
+POST   /api/stories/[id]/like                  좋아요 토글
+POST   /api/stories/[id]/bookmark              북마크 토글
+GET    /api/stories/[id]/chapters              챕터 목록
+POST   /api/stories/[id]/chapters              챕터 생성
+PATCH  /api/stories/[id]/chapters/[chapterId]  챕터 수정
+DELETE /api/stories/[id]/chapters/[chapterId]  챕터 삭제
+POST   /api/stories/[id]/play-message          플레이 메시지 (단발)
+GET    /api/stories/[id]/play-stream           플레이 스트리밍 (SSE)
+POST   /api/stories/[id]/play-prefetch         플레이 프리페치
+GET    /api/stories/[id]/stats                 커스텀 스탯 목록
+POST   /api/stories/[id]/stats                 스탯 생성
+PATCH  /api/stories/[id]/stats/[statId]        스탯 수정
+DELETE /api/stories/[id]/stats/[statId]        스탯 삭제
+GET    /api/stories/[id]/endings               엔딩 목록
+POST   /api/stories/[id]/endings               엔딩 생성
+PATCH  /api/stories/[id]/endings/[endingId]    엔딩 수정
+DELETE /api/stories/[id]/endings/[endingId]    엔딩 삭제
+GET    /api/stories/[id]/media                 미디어 목록
+POST   /api/stories/[id]/media                 미디어 업로드
+POST   /api/stories/[id]/media/generate        SD 이미지 생성
+DELETE /api/stories/[id]/media/[mediaId]       미디어 삭제
+GET    /api/characters                         캐릭터 목록
+POST   /api/characters                         캐릭터 생성
+GET    /api/characters/[id]                    캐릭터 상세
+PATCH  /api/characters/[id]                    캐릭터 수정
+DELETE /api/characters/[id]                    캐릭터 삭제
+GET    /api/characters/[id]/keywords           키워드 목록
+POST   /api/characters/[id]/keywords           키워드 생성
+PATCH  /api/characters/[id]/keywords/[kwId]    키워드 수정
+DELETE /api/characters/[id]/keywords/[kwId]    키워드 삭제
+GET    /api/chat/sessions                      채팅 세션 목록
+POST   /api/chat/sessions                      세션 생성
+GET    /api/chat/sessions/[sessionId]          세션 상세
+GET    /api/chat/sessions/[sessionId]/messages 메시지 목록
+GET    /api/chat/sessions/[sessionId]/stream   채팅 스트리밍 (SSE)
+GET    /api/play-sessions                      플레이 세션 목록
+POST   /api/play-sessions                      플레이 세션 생성
+GET    /api/play-sessions/[id]                 플레이 세션 상세
+POST   /api/ai/story-profile                   AI 스토리 프로필 생성
+POST   /api/generate/image                     이미지 생성 (구버전)
+GET    /api/sd/health                          SD 서버 상태 확인
+GET    /api/admin/stats                        관리자 통계
+GET    /api/users/me/stories                   내 스토리 목록
+GET    /api/users/me/characters                내 캐릭터 목록
+GET    /api/users/me/bookmarks                 내 북마크 목록
+```
+
+## DB 스키마 모델 목록
+| 모델 | 설명 |
+|------|------|
+| User | 사용자 계정 (RBAC: USER/ADMIN) |
+| Story | 소설/스토리 (Phase 1·4 필드 포함) |
+| Chapter | 챕터 |
+| Character | AI 캐릭터 |
+| Keyword | 캐릭터 키워드북 |
+| ChatSession | 캐릭터 채팅 세션 |
+| Message | 채팅 메시지 |
+| PlaySession | 스토리 플레이 세션 |
+| PlayMessage | 플레이 메시지 (선택지 포함) |
+| Like | 좋아요 (User ↔ Story) |
+| Bookmark | 북마크 (User ↔ Story) |
+| StoryStatDef | 커스텀 스탯 정의 (Phase 2) |
+| StatLevel | 스탯 레벨 구간 (Phase 2) |
+| PlayStatValue | 플레이 세션별 스탯 값 (Phase 2) |
+| StoryEnding | 엔딩 정의 (Phase 3) |
+| EndingCondition | 엔딩 조건 (Phase 3) |
+| StoryMedia | 상황 이미지 미디어 (Phase 5) |
 
 ## 코드 규칙 (항상 적용)
 - 언어: TypeScript 엄격 모드 (`strict: true`)
@@ -58,9 +196,11 @@
 - 한국어 주석 권장
 
 ## 개발 서버 실행
-npm run dev          # Next.js(:3000) + Socket(:3001) 동시 실행
+```bash
+npm run dev          # Next.js(:3000) + Socket(:3001) + SD Forge(:7860) 동시 실행
 npx prisma studio    # DB GUI(:5555)
 npx vitest           # 테스트 감시 모드
+```
 
 ## 에이전트 슬래시 커맨드
 - /plan [기능명] — 기획 에이전트: 설계 문서 작성

@@ -8,16 +8,43 @@ type PrefetchEntry = {
 };
 
 const prefetchCache = new Map<string, PrefetchEntry>();
+const timerMap = new Map<string, ReturnType<typeof setTimeout>>();
 const TTL_MS = 10 * 60 * 1000; // 10분
+const MAX_SIZE = 100; // 동시 최대 프리페치 항목 수
 
-/** 만료된 항목 정리 */
-function cleanup() {
+/** 단일 항목 제거 (타이머 포함) */
+function evict(key: string): void {
+  const timer = timerMap.get(key);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    timerMap.delete(key);
+  }
+  prefetchCache.delete(key);
+}
+
+/** TTL 만료 항목 정리 + MAX_SIZE 초과 시 가장 오래된 항목 제거 */
+function cleanup(): void {
   const now = Date.now();
+
+  // TTL 만료 정리
+  const expiredKeys: string[] = [];
   prefetchCache.forEach((entry, key) => {
-    if (now - entry.createdAt > TTL_MS) {
-      prefetchCache.delete(key);
-    }
+    if (now - entry.createdAt > TTL_MS) expiredKeys.push(key);
   });
+  expiredKeys.forEach((key) => evict(key));
+
+  // 크기 제한: 오래된 순으로 제거
+  if (prefetchCache.size >= MAX_SIZE) {
+    let oldest: string | null = null;
+    let oldestTime = Infinity;
+    prefetchCache.forEach((entry, key) => {
+      if (entry.createdAt < oldestTime) {
+        oldestTime = entry.createdAt;
+        oldest = key;
+      }
+    });
+    if (oldest) evict(oldest);
+  }
 }
 
 /** 프리페치 항목 등록 */
@@ -26,9 +53,16 @@ export function setPrefetchEntry(
   promises: Map<string, Promise<string>>
 ): void {
   cleanup();
+  // 같은 key로 재등록 시 기존 타이머 제거 (중복 실행 방지)
+  const existing = timerMap.get(prefetchId);
+  if (existing !== undefined) clearTimeout(existing);
+
   prefetchCache.set(prefetchId, { promises, createdAt: Date.now() });
-  // TTL 후 자동 삭제
-  setTimeout(() => prefetchCache.delete(prefetchId), TTL_MS);
+  const timer = setTimeout(() => {
+    prefetchCache.delete(prefetchId);
+    timerMap.delete(prefetchId);
+  }, TTL_MS);
+  timerMap.set(prefetchId, timer);
 }
 
 /** 특정 선택지의 Promise 조회 */
@@ -43,5 +77,10 @@ export function getPrefetchPromise(
 
 /** 프리페치 항목 삭제 */
 export function deletePrefetchEntry(prefetchId: string): void {
+  const timer = timerMap.get(prefetchId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    timerMap.delete(prefetchId);
+  }
   prefetchCache.delete(prefetchId);
 }

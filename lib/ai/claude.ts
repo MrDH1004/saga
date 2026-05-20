@@ -19,6 +19,7 @@ export type ClaudeStreamOptions = {
   onChunk: (text: string) => void; // 스트리밍 청크 콜백
   onDone: (fullText: string) => void;
   onError: (err: Error) => void;
+  signal?: AbortSignal; // 클라이언트 연결 끊김 시 프로세스 종료용
 };
 
 // ─────────────────────────────────────────────
@@ -85,11 +86,20 @@ export async function askClaude(
       // timeout은 spawn 옵션에서 직접 지원하지 않으므로 수동 처리
     });
 
+    // 프로세스와 관련 리스너를 일괄 정리 후 종료
+    function killProc() {
+      proc.stdout.removeAllListeners();
+      proc.stderr.removeAllListeners();
+      proc.removeAllListeners("close");
+      proc.removeAllListeners("error");
+      proc.kill("SIGTERM");
+    }
+
     // 타임아웃 처리
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
-        proc.kill("SIGTERM");
+        killProc();
         reject(new Error("Claude CLI 타임아웃: 30초 초과"));
       }
     }, CLAUDE_TIMEOUT_MS);
@@ -139,7 +149,7 @@ export async function askClaude(
  * @param options  ClaudeStreamOptions
  */
 export async function streamClaude(options: ClaudeStreamOptions): Promise<void> {
-  const { systemPrompt, messages, model, onChunk, onDone, onError } = options;
+  const { systemPrompt, messages, model, onChunk, onDone, onError, signal } = options;
 
   // 마지막 사용자 메시지를 -p 인자로, 이전 이력은 프롬프트 앞에 붙임
   const lastUserMsg = messages.findLast((m) => m.role === "user");
@@ -175,14 +185,33 @@ export async function streamClaude(options: ClaudeStreamOptions): Promise<void> 
 
     const proc = spawn("claude", args, { env: process.env });
 
+    // 프로세스와 관련 리스너를 일괄 정리 후 종료
+    function killProc() {
+      proc.stdout.removeAllListeners();
+      proc.stderr.removeAllListeners();
+      proc.removeAllListeners("close");
+      proc.removeAllListeners("error");
+      proc.kill("SIGTERM");
+    }
+
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
-        proc.kill("SIGTERM");
+        killProc();
         onError(new Error("Claude CLI 타임아웃: 30초 초과"));
         resolve();
       }
     }, CLAUDE_TIMEOUT_MS);
+
+    // 클라이언트 연결 끊김 시 프로세스 즉시 종료
+    signal?.addEventListener("abort", () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        killProc();
+        resolve();
+      }
+    }, { once: true });
 
     proc.stdout.on("data", (data: Buffer) => {
       const chunk = data.toString();

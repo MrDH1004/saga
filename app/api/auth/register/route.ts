@@ -44,10 +44,10 @@ export const POST = withHandler(async (req: NextRequest) => {
   }
 
   // ── 2. password 검증 ─────────────────────────────
-  if (typeof password !== "string" || password.length < 6) {
+  if (typeof password !== "string" || password.length < 1) {
     return NextResponse.json(
       {
-        error: "비밀번호는 6자 이상이어야 합니다.",
+        error: "비밀번호를 입력해주세요.",
         field: "password",
       },
       { status: 400 }

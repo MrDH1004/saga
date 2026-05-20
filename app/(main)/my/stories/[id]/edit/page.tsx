@@ -1001,7 +1001,7 @@ export default function StoryEditPage() {
   const [savedOk, setSavedOk] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [imageGenOpen, setImageGenOpen] = useState(false);
-  const [aiGenerating, setAiGenerating] = useState<"storyInfo" | "prologue" | null>(null);
+  const [aiGenerating, setAiGenerating] = useState<"title" | "tagline" | "description" | "storyInfo" | "exampleDialogs" | "prologue" | "startContext" | "playGuide" | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -1053,29 +1053,68 @@ export default function StoryEditPage() {
     setField("exampleDialogs", form.exampleDialogs.filter((_, i) => i !== idx));
   }
 
-  // AI 자동 생성 (storyInfo / prologue)
-  const handleAutoGenerate = useCallback(async (type: "storyInfo" | "prologue") => {
+  // AI 자동 생성
+  type AutoGenType = "title" | "tagline" | "description" | "storyInfo" | "exampleDialogs" | "prologue" | "startContext" | "playGuide";
+  const handleAutoGenerate = useCallback(async (type: AutoGenType) => {
     setAiGenerating(type);
     try {
       const res = await fetch("/api/ai/story-profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          type,
           title: form.title,
           description: form.description || form.summary,
           genre: form.genre,
-          type,
+          storyInfo: form.storyInfo,
         }),
       });
-      if (res.ok) {
-        const data = await res.json() as { result: string };
-        if (type === "storyInfo") setField("storyInfo", data.result ?? "");
-        else setField("prologue", data.result ?? "");
+      if (!res.ok) return;
+      const data = await res.json() as { result: unknown };
+      if (type === "exampleDialogs") {
+        const dialogs = data.result as Array<{ user: string; ai: string }>;
+        if (Array.isArray(dialogs)) {
+          setField("exampleDialogs", dialogs.slice(0, 3));
+        }
+      } else {
+        setField(type, (data.result as string) ?? "");
       }
     } finally {
       setAiGenerating(null);
     }
-  }, [form.title, form.description, form.summary, form.genre]);
+  }, [form.title, form.description, form.summary, form.genre, form.storyInfo]);
+
+  // 제목 + 한줄소개 동시 생성
+  const handleAutoGenerateTitleAndTagline = useCallback(async () => {
+    setAiGenerating("title");
+    try {
+      const ctx = {
+        title: form.title,
+        description: form.description || form.summary,
+        genre: form.genre,
+        storyInfo: form.storyInfo,
+      };
+      const makeReq = (type: AutoGenType) =>
+        fetch("/api/ai/story-profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type, ...ctx }),
+        });
+
+      const [titleRes, taglineRes] = await Promise.all([makeReq("title"), makeReq("tagline")]);
+
+      if (titleRes.ok) {
+        const d = await titleRes.json() as { result: string };
+        setField("title", d.result ?? "");
+      }
+      if (taglineRes.ok) {
+        const d = await taglineRes.json() as { result: string };
+        setField("tagline", d.result ?? "");
+      }
+    } finally {
+      setAiGenerating(null);
+    }
+  }, [form.title, form.description, form.summary, form.genre, form.storyInfo]);
 
   async function handleSubmit() {
     if (form.title.trim().length === 0) { setErrorMsg("제목을 입력해주세요."); setActiveTab("profile"); return; }
@@ -1187,7 +1226,7 @@ export default function StoryEditPage() {
                 </div>
                 <div className="flex-1 flex flex-col gap-2">
                   <p className="text-xs text-t2 leading-relaxed">이미지를 업로드하거나 URL을 입력하세요.<br/>권장 비율: 2:3</p>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={() => fileInputRef.current?.click()}
                       className="flex items-center gap-1 text-xs px-3 py-1.5 border border-bg3 hover:border-t2/50 text-t2 hover:text-t1 rounded-lg transition-colors">
                       <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -1217,7 +1256,15 @@ export default function StoryEditPage() {
 
             {/* 제목 */}
             <div className="flex flex-col gap-2">
-              <label htmlFor="title" className="text-sm font-medium text-t1">제목 <span className="text-red">*</span></label>
+              <div className="flex items-center justify-between">
+                <label htmlFor="title" className="text-sm font-medium text-t1">제목 <span className="text-red">*</span></label>
+                <button type="button" onClick={handleAutoGenerateTitleAndTagline}
+                  disabled={aiGenerating !== null}
+                  className="flex items-center gap-1 text-xs px-3 py-1 border border-bg3 hover:border-red/40 text-t2 hover:text-red rounded-lg transition-colors disabled:opacity-40">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  {aiGenerating === "title" ? "생성 중..." : "자동 생성"}
+                </button>
+              </div>
               <input id="title" type="text" value={form.title}
                 onChange={(e) => setField("title", e.target.value)}
                 maxLength={50} placeholder="2~50자 이내로 입력해 주세요"
@@ -1280,7 +1327,15 @@ export default function StoryEditPage() {
 
             {/* 상세 설명 */}
             <div className="flex flex-col gap-2">
-              <label htmlFor="description" className="text-sm font-medium text-t1">상세 설명</label>
+              <div className="flex items-center justify-between">
+                <label htmlFor="description" className="text-sm font-medium text-t1">상세 설명</label>
+                <button type="button" onClick={() => handleAutoGenerate("description")}
+                  disabled={aiGenerating !== null}
+                  className="flex items-center gap-1 text-xs px-3 py-1 border border-bg3 hover:border-red/40 text-t2 hover:text-red rounded-lg transition-colors disabled:opacity-40">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  {aiGenerating === "description" ? "생성 중..." : "자동 생성"}
+                </button>
+              </div>
               <textarea id="description" value={form.description}
                 onChange={(e) => setField("description", e.target.value)}
                 maxLength={500} rows={4} placeholder="스토리 배경 소개 (최대 500자)"
@@ -1326,12 +1381,20 @@ export default function StoryEditPage() {
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium text-t1">전개 예시 ({form.exampleDialogs.length}/3)</span>
-                {form.exampleDialogs.length < 3 && (
-                  <button type="button" onClick={addExample}
-                    className="text-xs px-3 py-1 border border-bg3 hover:border-red/40 text-t2 hover:text-red rounded-lg transition-colors">
-                    + 예시 추가
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => handleAutoGenerate("exampleDialogs")}
+                    disabled={aiGenerating !== null}
+                    className="flex items-center gap-1 text-xs px-3 py-1 border border-bg3 hover:border-red/40 text-t2 hover:text-red rounded-lg transition-colors disabled:opacity-40">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                    {aiGenerating === "exampleDialogs" ? "생성 중..." : "자동 생성"}
                   </button>
-                )}
+                  {form.exampleDialogs.length < 3 && (
+                    <button type="button" onClick={addExample}
+                      className="text-xs px-3 py-1 border border-bg3 hover:border-red/40 text-t2 hover:text-red rounded-lg transition-colors">
+                      + 예시 추가
+                    </button>
+                  )}
+                </div>
               </div>
               {form.exampleDialogs.map((ex, idx) => (
                 <div key={idx} className="bg-bg2 border border-bg3 rounded-xl p-4 flex flex-col gap-2">
@@ -1381,7 +1444,15 @@ export default function StoryEditPage() {
 
             {/* startContext */}
             <div className="flex flex-col gap-2">
-              <label className="text-sm font-medium text-t1">AI 시작 상황 (내부용)</label>
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium text-t1">AI 시작 상황 (내부용)</label>
+                <button type="button" onClick={() => handleAutoGenerate("startContext")}
+                  disabled={aiGenerating !== null}
+                  className="flex items-center gap-1 text-xs px-3 py-1 border border-bg3 hover:border-red/40 text-t2 hover:text-red rounded-lg transition-colors disabled:opacity-40">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  {aiGenerating === "startContext" ? "생성 중..." : "자동 생성"}
+                </button>
+              </div>
               <textarea value={form.startContext}
                 onChange={(e) => setField("startContext", e.target.value)}
                 maxLength={1000} rows={5}
@@ -1392,7 +1463,15 @@ export default function StoryEditPage() {
 
             {/* playGuide */}
             <div className="flex flex-col gap-2">
-              <label className="text-sm font-medium text-t1">플레이 가이드 (유저용)</label>
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium text-t1">플레이 가이드 (유저용)</label>
+                <button type="button" onClick={() => handleAutoGenerate("playGuide")}
+                  disabled={aiGenerating !== null}
+                  className="flex items-center gap-1 text-xs px-3 py-1 border border-bg3 hover:border-red/40 text-t2 hover:text-red rounded-lg transition-colors disabled:opacity-40">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  {aiGenerating === "playGuide" ? "생성 중..." : "자동 생성"}
+                </button>
+              </div>
               <textarea value={form.playGuide}
                 onChange={(e) => setField("playGuide", e.target.value)}
                 maxLength={500} rows={4}
@@ -1531,49 +1610,52 @@ export default function StoryEditPage() {
                 className={["relative w-11 h-6 rounded-full transition-colors shrink-0",
                   form.isAdult ? "bg-red" : "bg-bg3"].join(" ")}>
                 <span className={["absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform",
-                  form.isAdult ? "translate-x-5" : "translate-x-0"].join(" ")} />
+                  form.isAdult ? "translate-x-5" : ""].join(" ")} />
               </button>
             </label>
           </div>
         )}
       </div>
 
-      {/* 하단 네비게이션 */}
-      {isStatOrEndingTab ? (
-        <div className="fixed bottom-0 left-0 right-0 p-4 bg-bg border-t border-bg3 flex justify-between">
-          <button type="button" onClick={goPrev} disabled={isFirstTab}
-            className="px-6 py-2.5 text-sm font-medium text-t2 hover:text-t1 disabled:opacity-30 transition-colors">
+      {/* 하단 고정 버튼바 */}
+      <div className="fixed bottom-0 left-0 right-0 bg-bg border-t border-bg3 px-4 py-3 flex items-center gap-3 z-10">
+        {!isFirstTab && (
+          <button type="button" onClick={goPrev}
+            className="px-5 py-2.5 border border-bg3 hover:border-t2/50 text-t2 hover:text-t1 text-sm rounded-lg transition-colors">
             이전
           </button>
-          <button type="button" onClick={goNext} disabled={isLastTab}
-            className="px-6 py-2.5 text-sm font-medium text-t2 hover:text-t1 disabled:opacity-30 transition-colors">
+        )}
+        {isLastTab ? (
+          <button type="button" onClick={handleSubmit} disabled={submitting}
+            className="flex-1 bg-red hover:bg-red/80 disabled:bg-red/40 text-white text-sm font-medium py-2.5 rounded-lg transition-colors">
+            {submitting ? "저장 중..." : "저장"}
+          </button>
+        ) : isStatOrEndingTab ? (
+          <button type="button" onClick={goNext}
+            className="flex-1 bg-bg2 hover:bg-bg3 text-t1 text-sm font-medium py-2.5 rounded-lg transition-colors border border-bg3">
             다음
           </button>
-        </div>
-      ) : (
-        <div className="fixed bottom-0 left-0 right-0 p-4 bg-bg border-t border-bg3 flex gap-3">
-          {!isFirstTab && (
-            <button type="button" onClick={goPrev}
-              className="flex-1 py-3 rounded-xl text-sm font-medium transition-colors bg-bg3 text-t1 hover:bg-bg3/80"
-            >
-              이전
-            </button>
-          )}
-          {isLastTab ? (
-            <button type="button" onClick={() => void handleSubmit()} disabled={submitting}
-              className="flex-1 py-3 rounded-xl text-sm font-medium transition-colors bg-red text-white hover:bg-red/80 disabled:opacity-40"
-            >
-              {submitting ? "저장 중..." : "저장"}
-            </button>
-          ) : (
-            <button type="button" onClick={goNext}
-              className="flex-1 py-3 rounded-xl text-sm font-medium transition-colors bg-red text-white hover:bg-red/80"
-            >
-              다음
-            </button>
-          )}
-        </div>
-      )}
+        ) : (
+          <button type="button" onClick={goNext}
+            className="flex-1 bg-red hover:bg-red/80 text-white text-sm font-medium py-2.5 rounded-lg transition-colors">
+            다음
+          </button>
+        )}
+      </div>
+
+      <ImageGenModal
+        open={imageGenOpen}
+        onClose={() => setImageGenOpen(false)}
+        defaultPrompt={
+          form.title
+            ? `${form.title} 스토리 커버 이미지, book cover, cinematic, detailed`
+            : "story book cover, cinematic, detailed, fantasy"
+        }
+        onGenerated={(url) => {
+          setField("coverImage", url);
+          setImageGenOpen(false);
+        }}
+      />
     </div>
   );
 }

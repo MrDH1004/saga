@@ -394,6 +394,11 @@ export default function StoryPlayPage() {
   // ── DB 플레이 세션 ──
   const [playSessionId, setPlaySessionId] = useState<string | null>(null);
 
+  // ── 무한 스크롤 ──
+  const [hasMorePlayMsgs, setHasMorePlayMsgs] = useState(false);
+  const [nextPlayMsgCursor, setNextPlayMsgCursor] = useState<string | null>(null);
+  const [isFetchingMorePlay, setIsFetchingMorePlay] = useState(false);
+
   // ── 재생성 ──
   const [lastUserMessage, setLastUserMessage] = useState("");
 
@@ -422,6 +427,7 @@ export default function StoryPlayPage() {
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const playScrollRef = useRef<HTMLDivElement>(null);
 
   // ── localStorage 불러오기 ──
   useEffect(() => {
@@ -441,7 +447,7 @@ export default function StoryPlayPage() {
     }
   }, [storyId, branchId]);
 
-  // ── DB 세션 복원 ──
+  // ── DB 세션 복원 (메타) ──
   useEffect(() => {
     if (!sessionIdParam) return;
     setPlaySessionId(sessionIdParam);
@@ -452,7 +458,6 @@ export default function StoryPlayPage() {
           playerSetup: string;
           charStatus: string;
           turnCount: number;
-          messages: Array<{ id: string; role: string; content: string; choices?: string; createdAt: string }>;
         };
       } | null) => {
         if (!data?.session) return;
@@ -461,19 +466,34 @@ export default function StoryPlayPage() {
           if (s.playerSetup) setPlayerSetup(JSON.parse(s.playerSetup) as PlayerSetup);
           if (s.charStatus) setCharStatus(JSON.parse(s.charStatus) as CharacterStatus);
           if (typeof s.turnCount === "number") setTurnCount(s.turnCount);
-          if (s.messages?.length) {
-            const msgs: PlayMessage[] = s.messages.map((m) => ({
-              id: m.id,
-              role: m.role as "USER" | "ASSISTANT",
-              content: m.content,
-              choices: m.choices ? (JSON.parse(m.choices) as string[]) : undefined,
-              createdAt: m.createdAt,
-            }));
-            setPlayMessages(msgs);
-            const last = [...msgs].reverse().find((m) => m.role === "ASSISTANT");
-            if (last?.choices?.length) setCurrentChoices(last.choices);
-          }
         } catch { /* ignore */ }
+      })
+      .catch(() => {});
+  }, [sessionIdParam]);
+
+  // ── DB 세션 메시지 첫 페이지 로드 ──
+  useEffect(() => {
+    if (!sessionIdParam) return;
+    fetch(`/api/play-sessions/${sessionIdParam}/messages?limit=30`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: {
+        messages: Array<{ id: string; role: string; content: string; choices: string[] | null; createdAt: string }>;
+        hasMore: boolean;
+        nextCursor: string | null;
+      } | null) => {
+        if (!data) return;
+        const msgs: PlayMessage[] = data.messages.map((m) => ({
+          id: m.id,
+          role: m.role as "USER" | "ASSISTANT",
+          content: m.content,
+          choices: m.choices ?? undefined,
+          createdAt: m.createdAt,
+        }));
+        setPlayMessages(msgs);
+        setHasMorePlayMsgs(data.hasMore);
+        setNextPlayMsgCursor(data.nextCursor);
+        const last = [...msgs].reverse().find((m) => m.role === "ASSISTANT");
+        if (last?.choices?.length) setCurrentChoices(last.choices);
       })
       .catch(() => {});
   }, [sessionIdParam]);
@@ -553,10 +573,57 @@ export default function StoryPlayPage() {
     }
   }, [chapterId, chapters, storyId, router]);
 
-  // ── 자동 스크롤 ──
+  // ── 이전 플레이 메시지 더 불러오기 ──
+  const fetchMorePlayMessages = useCallback(async () => {
+    if (!hasMorePlayMsgs || isFetchingMorePlay || !nextPlayMsgCursor || !playSessionId) return;
+    setIsFetchingMorePlay(true);
+    const container = playScrollRef.current;
+    const prevScrollHeight = container?.scrollHeight ?? 0;
+    try {
+      const res = await fetch(`/api/play-sessions/${playSessionId}/messages?cursor=${nextPlayMsgCursor}&limit=30`);
+      if (!res.ok) return;
+      const data: {
+        messages: Array<{ id: string; role: string; content: string; choices: string[] | null; createdAt: string }>;
+        hasMore: boolean;
+        nextCursor: string | null;
+      } = await res.json();
+      const newMsgs = data.messages.map((m) => ({
+        id: m.id,
+        role: m.role as "USER" | "ASSISTANT",
+        content: m.content,
+        choices: m.choices ?? undefined,
+        createdAt: m.createdAt,
+      }));
+      setPlayMessages((prev) => [...newMsgs, ...prev]);
+      setHasMorePlayMsgs(data.hasMore);
+      setNextPlayMsgCursor(data.nextCursor);
+      requestAnimationFrame(() => {
+        if (!container) return;
+        container.scrollTop = container.scrollHeight - prevScrollHeight;
+      });
+    } finally {
+      setIsFetchingMorePlay(false);
+    }
+  }, [hasMorePlayMsgs, isFetchingMorePlay, nextPlayMsgCursor, playSessionId]);
+
+  // ── 스크롤 최상단 감지 ──
   useEffect(() => {
+    const container = playScrollRef.current;
+    if (!container) return;
+    const handleScroll = () => {
+      if (container.scrollTop < 80 && hasMorePlayMsgs && !isFetchingMorePlay) {
+        fetchMorePlayMessages();
+      }
+    };
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    return () => container.removeEventListener("scroll", handleScroll);
+  }, [hasMorePlayMsgs, isFetchingMorePlay, fetchMorePlayMessages]);
+
+  // ── 자동 스크롤 (더 불러오는 중에는 금지) ──
+  useEffect(() => {
+    if (isFetchingMorePlay) return;
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [playMessages, isSending]);
+  }, [playMessages, isSending, isFetchingMorePlay]);
 
   // ── 첫 턴 자동 호출 ──
   useEffect(() => {
@@ -1005,7 +1072,7 @@ export default function StoryPlayPage() {
           {story.playGuide && <PlayGuidePanel guide={story.playGuide} />}
 
           {/* ── 본문 + 대화 (스크롤) ── */}
-          <div className="flex-1 overflow-y-auto scrollbar-hide">
+          <div ref={playScrollRef} className="flex-1 overflow-y-auto scrollbar-hide">
             <article className="px-6 py-8">
               <h2 className="text-t1 font-bold text-lg mb-6">{chapter.orderIndex}화. {chapter.title}</h2>
               <div className="text-t2 leading-8 text-sm whitespace-pre-wrap">
@@ -1030,6 +1097,11 @@ export default function StoryPlayPage() {
             <div className="border-t border-bg3 mx-6" />
 
             <div className="px-4 py-4 space-y-4">
+              {isFetchingMorePlay && (
+                <div className="flex justify-center py-3">
+                  <div className="w-4 h-4 border-2 border-t-transparent border-[var(--t2)] rounded-full animate-spin" />
+                </div>
+              )}
               {playMessages.length === 0 && !isSending && !showStartModal && (
                 <div className="text-center py-6">
                   <p className="text-xs text-t2 mb-2">이야기에 참여해보세요.</p>

@@ -26,7 +26,7 @@ type SessionData = {
   createdAt: string;
   updatedAt: string;
 };
-type MessagesResponse = { messages: ChatMessage[]; pagination: { page: number; limit: number; total: number; totalPages: number } };
+type MessagesResponse = { messages: ChatMessage[]; hasMore: boolean; nextCursor: string | null };
 type SendMessageResponse = { userMessage: ChatMessage; assistantMessage: ChatMessage };
 
 function lsUserNoteKey(sid: string) { return `saga-chat-usernote-${sid}`; }
@@ -158,6 +158,9 @@ export default function ChatPage() {
 
   const [session, setSession] = useState<SessionData | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [isFetchingMore, setIsFetchingMore] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -206,7 +209,7 @@ export default function ChatPage() {
       try {
         const [sessionRes, messagesRes] = await Promise.all([
           fetch(`/api/chat/sessions/${sessionId}`),
-          fetch(`/api/chat/sessions/${sessionId}/messages?page=1&limit=50`),
+          fetch(`/api/chat/sessions/${sessionId}/messages?limit=30`),
         ]);
         if (cancelled) return;
         if (!sessionRes.ok) {
@@ -225,6 +228,8 @@ export default function ChatPage() {
         if (cancelled) return;
         setSession(sessionData);
         setMessages(messagesData.messages);
+        setHasMore(messagesData.hasMore);
+        setNextCursor(messagesData.nextCursor);
         // 세션에 저장된 모델 적용
         if (sessionData.model) setSelectedModel(sessionData.model);
       } catch (err) {
@@ -239,7 +244,46 @@ export default function ChatPage() {
     return () => { cancelled = true; };
   }, [sessionId, router]);
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, isTyping]);
+  // 이전 메시지 더 불러오기
+  const fetchMoreMessages = useCallback(async () => {
+    if (!hasMore || isFetchingMore || !nextCursor) return;
+    setIsFetchingMore(true);
+    const container = messagesAreaRef.current;
+    const prevScrollHeight = container?.scrollHeight ?? 0;
+    try {
+      const res = await fetch(`/api/chat/sessions/${sessionId}/messages?cursor=${nextCursor}&limit=30`);
+      if (!res.ok) return;
+      const data: { messages: ChatMessage[]; hasMore: boolean; nextCursor: string | null } = await res.json();
+      setMessages((prev) => [...data.messages, ...prev]);
+      setHasMore(data.hasMore);
+      setNextCursor(data.nextCursor);
+      requestAnimationFrame(() => {
+        if (!container) return;
+        container.scrollTop = container.scrollHeight - prevScrollHeight;
+      });
+    } finally {
+      setIsFetchingMore(false);
+    }
+  }, [hasMore, isFetchingMore, nextCursor, sessionId]);
+
+  // 스크롤 최상단 감지
+  useEffect(() => {
+    const container = messagesAreaRef.current;
+    if (!container) return;
+    const handleScroll = () => {
+      if (container.scrollTop < 80 && hasMore && !isFetchingMore) {
+        fetchMoreMessages();
+      }
+    };
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    return () => container.removeEventListener("scroll", handleScroll);
+  }, [hasMore, isFetchingMore, fetchMoreMessages]);
+
+  // 자동 스크롤 (더 불러오는 중에는 금지)
+  useEffect(() => {
+    if (isFetchingMore) return;
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, isTyping, isFetchingMore]);
 
   const handleSend = useCallback(async (content: string) => {
     if (isSending) return;
@@ -377,6 +421,11 @@ export default function ChatPage() {
 
       {/* 메시지 영역 */}
       <div ref={messagesAreaRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-4 scrollbar-hide">
+        {isFetchingMore && (
+          <div className="flex justify-center py-2">
+            <div className="w-4 h-4 border-2 border-t-transparent border-[var(--t2)] rounded-full animate-spin" />
+          </div>
+        )}
         {messages.length === 0 && !isTyping && (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-center px-8">
             {character.avatar ? (

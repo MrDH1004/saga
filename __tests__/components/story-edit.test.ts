@@ -67,7 +67,7 @@ function removeTag(tags: string[], target: string): string[] {
   return tags.filter((t) => t !== target);
 }
 
-function parseTags(value: string, existing: string[]): { newTags: string[]; remaining: string } {
+function parseTags(value: string, existing: string[], _max?: number): { newTags: string[]; remaining: string } {
   if (value.includes(",")) {
     const parts = value.split(",");
     let current = [...existing];

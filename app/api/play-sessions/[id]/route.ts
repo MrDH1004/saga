@@ -16,10 +16,18 @@ export const GET = withDynamicHandler<{ id: string }>(
 
     const session = await prisma.playSession.findUnique({
       where: { id },
-      include: {
-        messages: {
-          orderBy: { createdAt: "asc" },
-        },
+      select: {
+        id: true,
+        userId: true,
+        storyId: true,
+        chapterId: true,
+        branchId: true,
+        playerSetup: true,
+        charStatus: true,
+        turnCount: true,
+        lastMessage: true,
+        createdAt: true,
+        updatedAt: true,
       },
     });
 
@@ -51,14 +59,6 @@ export const GET = withDynamicHandler<{ id: string }>(
         lastMessage: session.lastMessage,
         createdAt: session.createdAt.toISOString(),
         updatedAt: session.updatedAt.toISOString(),
-        messages: session.messages.map((m) => ({
-          id: m.id,
-          sessionId: m.sessionId,
-          role: m.role,
-          content: m.content,
-          choices: m.choices,
-          createdAt: m.createdAt.toISOString(),
-        })),
       },
     });
   }

@@ -9,6 +9,7 @@ import { requireAuth } from "@/lib/rbac";
 import { streamClaude } from "@/lib/ai/claude";
 import { withDynamicHandler } from "@/lib/api-handler";
 import { getPrefetchPromise, deletePrefetchEntry } from "@/lib/play-prefetch-cache";
+import { createSSEStream } from "@/lib/ai/sse";
 
 type PlayerSetup = {
   name: string;
@@ -255,7 +256,7 @@ function checkEndingConditions(
 
 export const POST = withDynamicHandler(async (req: NextRequest, context) => {
   const { id } = await context.params;
-  await requireAuth();
+  const user = await requireAuth();
 
   let body: unknown;
   try {
@@ -293,29 +294,17 @@ export const POST = withDynamicHandler(async (req: NextRequest, context) => {
         deletePrefetchEntry(prefetchId);
         const parsed = parseAIResponseServer(fullText);
 
-        const enc = new TextEncoder();
-        const hitStream = new ReadableStream({
-          start(ctrl) {
-            const send = (d: object) =>
-              ctrl.enqueue(enc.encode(`data: ${JSON.stringify(d)}\n\n`));
-            const CHUNK = 20;
-            for (let i = 0; i < parsed.storyContent.length; i += CHUNK) {
-              send({ type: "chunk", text: parsed.storyContent.slice(i, i + CHUNK) });
-            }
-            send({ type: "done", ...parsed });
-            ctrl.close();
-          },
+        return createSSEStream(async (ctrl) => {
+          const CHUNK = 20;
+          for (let i = 0; i < parsed.storyContent.length; i += CHUNK) {
+            ctrl.send({ type: "chunk", text: parsed.storyContent.slice(i, i + CHUNK) });
+          }
+          ctrl.send({ type: "done", ...parsed });
+          ctrl.close();
         });
-        return new Response(hitStream, {
-          headers: {
-            "Content-Type": "text/event-stream",
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-          },
-        });
-      } catch {
+      } catch (e) {
         // 프리페치 실패 → 정상 스트리밍으로 폴백
+        console.error("[play-stream] 프리페치 캐시 오류:", e);
       }
     }
   }
@@ -326,6 +315,8 @@ export const POST = withDynamicHandler(async (req: NextRequest, context) => {
     where: { id },
     select: {
       id: true,
+      authorId: true,
+      visibility: true,
       title: true,
       genre: true,
       description: true,
@@ -351,6 +342,10 @@ export const POST = withDynamicHandler(async (req: NextRequest, context) => {
 
   if (!story) {
     return new Response("Not Found", { status: 404 });
+  }
+  // 비공개 스토리는 작성자만 플레이 가능
+  if (story.visibility !== "PUBLIC" && story.authorId !== user.id) {
+    return new Response("Forbidden", { status: 403 });
   }
 
   const setup = playerSetup as PlayerSetup | undefined;
@@ -514,103 +509,82 @@ ${sceneTagFormat}
 
   const resolvedModel = typeof model === "string" ? model : undefined;
 
-  // SSE 스트림
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    async start(controller) {
-      const send = (data: object) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
-      };
+  return createSSEStream(async (ctrl) => {
+    let storyStarted = false;
+    let storyEnded = false;
+    let storyBuf = "";
 
-      let storyStarted = false;
-      let storyEnded = false;
-      let storyBuf = "";
-      let fullText = "";
+    await streamClaude({
+      systemPrompt,
+      messages: [{ role: "user", content: userMessage as string }],
+      model: resolvedModel,
+      signal: ctrl.signal,
+      onChunk: (chunk) => {
+        if (storyEnded) return;
+        storyBuf += chunk;
 
-      await streamClaude({
-        systemPrompt,
-        messages: [{ role: "user", content: userMessage as string }],
-        model: resolvedModel,
-        onChunk: (chunk) => {
-          fullText += chunk;
-          if (storyEnded) return;
-          storyBuf += chunk;
-
-          if (!storyStarted) {
-            const idx = storyBuf.indexOf("[STORY]");
-            if (idx === -1) {
-              if (storyBuf.length > 7) storyBuf = storyBuf.slice(-7);
-              return;
-            }
-            storyStarted = true;
-            storyBuf = storyBuf.slice(idx + 7);
-          }
-
-          const endIdx = storyBuf.indexOf("/STORY]");
-          if (endIdx !== -1) {
-            storyEnded = true;
-            const toSend = storyBuf.slice(0, endIdx);
-            if (toSend) send({ type: "chunk", text: toSend });
-            storyBuf = "";
+        if (!storyStarted) {
+          const idx = storyBuf.indexOf("[STORY]");
+          if (idx === -1) {
+            if (storyBuf.length > 7) storyBuf = storyBuf.slice(-7);
             return;
           }
+          storyStarted = true;
+          storyBuf = storyBuf.slice(idx + 7);
+        }
 
-          const safeLen = storyBuf.length - 8;
-          if (safeLen > 0) {
-            send({ type: "chunk", text: storyBuf.slice(0, safeLen) });
-            storyBuf = storyBuf.slice(safeLen);
-          }
-        },
-        onDone: (rawFull) => {
-          if (storyStarted && !storyEnded && storyBuf.length > 0) {
-            send({ type: "chunk", text: storyBuf });
-          }
+        const endIdx = storyBuf.indexOf("/STORY]");
+        if (endIdx !== -1) {
+          storyEnded = true;
+          const toSend = storyBuf.slice(0, endIdx);
+          if (toSend) ctrl.send({ type: "chunk", text: toSend });
+          storyBuf = "";
+          return;
+        }
 
-          const parsed = parseAIResponseServer(rawFull);
+        const safeLen = storyBuf.length - 8;
+        if (safeLen > 0) {
+          ctrl.send({ type: "chunk", text: storyBuf.slice(0, safeLen) });
+          storyBuf = storyBuf.slice(safeLen);
+        }
+      },
+      onDone: (rawFull) => {
+        if (storyStarted && !storyEnded && storyBuf.length > 0) {
+          ctrl.send({ type: "chunk", text: storyBuf });
+        }
 
-          // 커스텀 스탯 업데이트
-          const updatedCustomStats = statDefs.length > 0
-            ? parseCustomStatsUpdate(rawFull, currentCustomStats, statDefs)
-            : currentCustomStats;
+        const parsed = parseAIResponseServer(rawFull);
 
-          // 엔딩 조건 체크 (5턴마다)
-          let triggeredEndingId: string | undefined;
-          if (endingDefs.length > 0 && turn % 5 === 0 && turn > 0) {
-            const triggered = checkEndingConditions(endingDefs, updatedCustomStats, turn);
-            if (triggered) {
-              triggeredEndingId = triggered.id;
-              if (triggered.epilogue) {
-                parsed.storyContent = parsed.storyContent + "\n\n" + triggered.epilogue;
-              }
+        // 커스텀 스탯 업데이트
+        const updatedCustomStats = statDefs.length > 0
+          ? parseCustomStatsUpdate(rawFull, currentCustomStats, statDefs)
+          : currentCustomStats;
+
+        // 엔딩 조건 체크 (5턴마다)
+        let triggeredEndingId: string | undefined;
+        if (endingDefs.length > 0 && turn % 5 === 0 && turn > 0) {
+          const triggered = checkEndingConditions(endingDefs, updatedCustomStats, turn);
+          if (triggered) {
+            triggeredEndingId = triggered.id;
+            if (triggered.epilogue) {
+              parsed.storyContent = parsed.storyContent + "\n\n" + triggered.epilogue;
             }
           }
+        }
 
-          // SCENE_TAG 파싱 + 미디어 매칭
-          const matchedMediaUrl = matchMediaFromScene(rawFull, mediaItems) ?? undefined;
+        // SCENE_TAG 파싱 + 미디어 매칭
+        const matchedMediaUrl = matchMediaFromScene(rawFull, mediaItems) ?? undefined;
 
-          send({
-            type: "done",
-            ...parsed,
-            customStats: updatedCustomStats,
-            endingId: triggeredEndingId,
-            mediaUrl: matchedMediaUrl,
-          });
-          controller.close();
-        },
-        onError: (err) => {
-          send({ type: "error", message: err.message });
-          controller.close();
-        },
-      });
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      "Connection": "keep-alive",
-      "X-Accel-Buffering": "no",
-    },
+        ctrl.send({
+          type: "done",
+          ...parsed,
+          customStats: updatedCustomStats,
+          endingId: triggeredEndingId,
+          mediaUrl: matchedMediaUrl,
+        });
+        ctrl.close();
+      },
+      onError: (err) => ctrl.error(err.message),
+    });
   });
 });

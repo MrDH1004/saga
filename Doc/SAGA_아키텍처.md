@@ -1,6 +1,6 @@
 # SAGA 시스템 아키텍처
 
-> 최종 수정: 2026-05-15
+> 최종 수정: 2026-05-20 (SSE 안정화 + SD 모델 관리 + 커버 이미지 일괄 생성 반영)
 
 ---
 
@@ -13,10 +13,11 @@
 5. [API 설계](#5-api-설계)
 6. [인증 & 인가 흐름](#6-인증--인가-흐름)
 7. [AI 채팅 파이프라인](#7-ai-채팅-파이프라인)
-8. [실시간 통신 (Socket.IO)](#8-실시간-통신-socketio)
-9. [프론트엔드 구조](#9-프론트엔드-구조)
-10. [에이전트 개발 아키텍처](#10-에이전트-개발-아키텍처)
-11. [확장 로드맵](#11-확장-로드맵)
+8. [SD 이미지 생성 파이프라인](#8-sd-이미지-생성-파이프라인)
+9. [실시간 통신 (Socket.IO)](#9-실시간-통신-socketio)
+10. [프론트엔드 구조](#10-프론트엔드-구조)
+11. [에이전트 개발 아키텍처](#11-에이전트-개발-아키텍처)
+12. [확장 로드맵](#12-확장-로드맵)
 
 ---
 
@@ -28,27 +29,24 @@
 │                                                                 │
 │  ┌──────────────────┐    HTTP/WS    ┌──────────────────────┐   │
 │  │   브라우저 클라이언트  │◄────────────►│  Next.js App (:3000)  │   │
-│  │                  │              │  - App Router (SSR)   │   │
-│  │  - React 18      │              │  - API Routes         │   │
-│  │  - Tailwind CSS  │              │  - NextAuth.js v5     │   │
-│  │  - SWR / Zustand │              └──────────┬───────────┘   │
-│  │  - Socket.IO CLI │                         │ Prisma ORM     │
-│  └────────┬─────────┘              ┌──────────▼───────────┐   │
-│           │                        │  SQLite DB            │   │
-│           │ Socket.IO              │  (prisma/saga.db)     │   │
-│           │ (:3001)                └──────────────────────┘   │
-│           │                                                     │
-│  ┌────────▼─────────┐              ┌──────────────────────┐   │
-│  │  Socket.IO 서버   │              │  Claude CLI           │   │
-│  │  (:3001)         │◄────────────►│  (child_process)      │   │
-│  │  - 채팅 스트리밍  │   spawn/pipe  │  - AI 응답 생성       │   │
-│  │  - 실시간 알림    │              └──────────────────────┘   │
+│  │  - React 18      │              │  - App Router (SSR)   │   │
+│  │  - Tailwind CSS  │              │  - API Routes (REST)  │   │
+│  │  - SWR           │              │  - NextAuth.js v5     │   │
+│  │  - Socket.IO CLI │              └──────────┬───────────┘   │
+│  └────────┬─────────┘                         │ Prisma ORM     │
+│           │                        ┌──────────▼───────────┐   │
+│           │ Socket.IO (:3001)      │  SQLite DB            │   │
+│           │                        │  (prisma/saga.db)     │   │
+│  ┌────────▼─────────┐              └──────────────────────┘   │
+│  │  Socket.IO 서버   │                                          │
+│  │  (:3001)         │◄──────────── Claude CLI                  │
+│  │  - 채팅 스트리밍  │              (child_process.spawn)        │
 │  └──────────────────┘                                           │
 │                                                                 │
-│  ┌──────────────────┐  선택 사항                                 │
-│  │  Stable Diffusion│                                           │
-│  │  WebUI (:7860)   │  캐릭터 이미지 자동 생성                    │
-│  └──────────────────┘                                           │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │  Stable Diffusion WebUI Forge (:7860)                    │  │
+│  │  - txt2img API  - npm run dev 시 run_forge.bat 자동 실행  │  │
+│  └──────────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -57,23 +55,24 @@
 ## 2. 레이어 구조
 
 ```
-┌─────────────────────────────────────────┐
-│           Presentation Layer            │
-│  app/(main)/  app/(auth)/  components/  │
-│  React 컴포넌트 · 페이지 · 레이아웃        │
-├─────────────────────────────────────────┤
-│            API Layer                    │
-│         app/api/**  (REST)              │
-│  요청 검증 · 인증 · 비즈니스 로직 조율     │
-├─────────────────────────────────────────┤
-│           Service Layer                 │
-│       lib/  (유틸리티 & 핵심 로직)         │
-│  auth.ts · rbac.ts · ai/ · memory.ts   │
-├─────────────────────────────────────────┤
-│           Data Layer                    │
-│     Prisma ORM + SQLite/PostgreSQL      │
-│  lib/prisma.ts (싱글톤 PrismaClient)     │
-└─────────────────────────────────────────┘
+┌─────────────────────────────────────────────────┐
+│               Presentation Layer                │
+│  app/(main)/  app/(auth)/  components/          │
+│  React 컴포넌트 · 페이지 · 레이아웃               │
+├─────────────────────────────────────────────────┤
+│                  API Layer                      │
+│            app/api/**  (REST)                   │
+│  요청 검증 · 인증 · 비즈니스 로직 조율             │
+├─────────────────────────────────────────────────┤
+│               Service Layer                     │
+│           lib/  (유틸리티 & 핵심 로직)             │
+│  auth · rbac · ai/ · memory · validators ·      │
+│  serializers · sdStorage · play-prefetch-cache  │
+├─────────────────────────────────────────────────┤
+│                 Data Layer                      │
+│       Prisma ORM + SQLite (→ PostgreSQL)        │
+│       lib/prisma.ts (싱글톤 PrismaClient)        │
+└─────────────────────────────────────────────────┘
 ```
 
 ---
@@ -82,70 +81,64 @@
 
 ```
 saga/
-├── app/                          # Next.js App Router
-│   ├── (auth)/                   # 인증 페이지 그룹 (레이아웃 분리)
+├── app/
+│   ├── (auth)/
 │   │   ├── login/page.tsx
-│   │   └── register/page.tsx
-│   ├── (main)/                   # 메인 페이지 그룹
-│   │   ├── layout.tsx            # 헤더 + 사이드바 레이아웃
-│   │   ├── page.tsx              # 홈 (스토리 피드)
-│   │   ├── characters/           # 캐릭터 목록 · 상세
-│   │   ├── stories/[id]/         # 스토리 상세
-│   │   ├── story/[id]/play/      # 스토리 플레이 (채팅형)
-│   │   ├── chat/[sessionId]/     # 캐릭터 채팅
-│   │   └── my/                   # 내 작품 · 캐릭터 관리
-│   ├── api/                      # REST API Routes
-│   │   ├── auth/                 # NextAuth + 회원가입
-│   │   ├── stories/              # 소설 CRUD + 좋아요/북마크
-│   │   ├── characters/           # 캐릭터 CRUD
-│   │   ├── chat/                 # 채팅 세션 · 메시지
-│   │   ├── users/me/             # 내 프로필 · 콘텐츠
-│   │   └── admin/                # 관리자 API
-│   └── layout.tsx                # 루트 레이아웃 (SessionProvider)
+│   │   └── register/page.tsx          # 비밀번호 1자 이상
+│   ├── (main)/
+│   │   ├── layout.tsx
+│   │   ├── page.tsx                   # 홈 피드
+│   │   ├── characters/[id]/page.tsx
+│   │   ├── stories/[id]/page.tsx
+│   │   ├── story/[id]/play/page.tsx   # 플레이 (SSE 스트리밍)
+│   │   ├── chat/[sessionId]/page.tsx  # 채팅 (SSE 스트리밍)
+│   │   └── my/
+│   │       ├── stories/new/page.tsx       # 7탭 생성 폼
+│   │       └── stories/[id]/edit/page.tsx # 7탭 편집 폼
+│   ├── api/
+│   │   ├── auth/register/route.ts
+│   │   ├── ai/story-profile/route.ts
+│   │   ├── generate/image/route.ts        # samplerName 지원
+│   │   ├── sd/health/route.ts
+│   │   ├── stories/[id]/
+│   │   │   ├── play-stream/route.ts       # SSE 플레이
+│   │   │   ├── play-prefetch/route.ts
+│   │   │   ├── stats/route.ts             # Phase 2
+│   │   │   ├── stats/[statId]/route.ts
+│   │   │   ├── endings/route.ts           # Phase 3
+│   │   │   ├── endings/[endingId]/route.ts
+│   │   │   ├── media/route.ts             # Phase 5
+│   │   │   ├── media/generate/route.ts    # SD 자동 생성
+│   │   │   └── media/[mediaId]/route.ts
+│   │   └── chat/sessions/[sessionId]/stream/route.ts  # SSE 채팅
 │
-├── components/                   # 재사용 컴포넌트
-│   ├── providers/SessionProvider.tsx
-│   ├── layout/
-│   │   ├── Header.tsx
-│   │   └── Sidebar.tsx
-│   ├── ui/
-│   │   ├── StoryCard.tsx
-│   │   ├── CharacterCard.tsx
-│   │   ├── SectionRow.tsx
-│   │   ├── NumberBadge.tsx
-│   │   └── MyItemRow.tsx
-│   └── chat/
-│       ├── MessageBubble.tsx
-│       ├── TypingIndicator.tsx
-│       └── MessageInput.tsx
+├── components/
+│   ├── layout/Header.tsx
+│   ├── layout/Sidebar.tsx
+│   └── ui/
+│       ├── ImageGenModal.tsx   # SD 스타일 (샘플러·시드·비율 프리셋)
+│       └── ModelDropdown.tsx   # Claude 모델 선택
 │
-├── lib/                          # 핵심 유틸리티
-│   ├── prisma.ts                 # PrismaClient 싱글톤
-│   ├── auth.ts                   # NextAuth 설정
-│   ├── rbac.ts                   # requireAuth / requireAdmin / requireOwnerOrAdmin
-│   ├── api-handler.ts            # API 공통 응답 헬퍼
-│   ├── memory.ts                 # AI 컨텍스트 메모리 관리
+├── lib/
+│   ├── prisma.ts
+│   ├── auth.ts
+│   ├── rbac.ts
+│   ├── api-handler.ts
+│   ├── memory.ts
+│   ├── play-prefetch-cache.ts  # 인메모리 프리페치 캐시
+│   ├── sdStorage.ts            # base64 → 파일 저장
+│   ├── serializers/story.ts
+│   ├── validators/story.ts     # coverImage 길이 제한 없음
 │   └── ai/
-│       ├── claude.ts             # streamClaude / askClaude
-│       └── promptBuilder.ts      # L1~L6 프롬프트 조립
+│       ├── claude.ts           # streamClaude: AbortSignal 지원
+│       ├── promptBuilder.ts
+│       ├── imageGen.ts         # 한국어→영어 번역 + SD 통합
+│       ├── sdwebui.ts          # SD WebUI HTTP 클라이언트
+│       └── sse.ts              # SSE 공통 유틸 (closed 가드 + AbortSignal)
 │
-├── socket-server/
-│   └── index.ts                  # Socket.IO 서버 (포트 3001)
-│
-├── prisma/
-│   ├── schema.prisma             # DB 스키마
-│   ├── seed.ts                   # 초기 데이터
-│   └── saga.db                   # SQLite 파일 (gitignore)
-│
-├── types/
-│   └── next-auth.d.ts            # NextAuth 세션 타입 확장
-│
-├── __tests__/                    # Vitest 테스트 파일
-├── Doc/                          # 프로젝트 문서
-├── .env                          # Prisma CLI용 환경변수
-├── .env.local                    # Next.js 런타임 환경변수
-├── CLAUDE.md                     # 에이전트 가이드
-└── README.md                     # 설치 & 사용법
+├── prisma/schema.prisma        # Phase 1~5 스키마
+├── socket-server/index.ts
+└── run_forge.bat               # SD Forge 자동 실행 스크립트
 ```
 
 ---
@@ -153,189 +146,122 @@ saga/
 ## 4. 데이터 모델 (ERD)
 
 ```
-┌─────────────┐         ┌─────────────────┐
-│    User     │         │      Story      │
-├─────────────┤   1:N   ├─────────────────┤
-│ id (PK)     │────────►│ id (PK)         │
-│ loginId     │         │ authorId (FK)   │
-│ password    │         │ title           │
-│ nickname    │         │ description     │
-│ role        │         │ genre (JSON)    │
-│ profileImage│         │ tags (JSON)     │
-│ bio         │         │ status          │
-│ createdAt   │         │ visibility      │
-└──────┬──────┘         │ viewCount       │
-       │                └────────┬────────┘
-       │ 1:N                     │ 1:N
-       │                         ▼
-       │                ┌─────────────────┐
-       │                │    Chapter      │
-       │                ├─────────────────┤
-       │                │ id (PK)         │
-       │                │ storyId (FK)    │
-       │                │ title           │
-       │                │ content         │
-       │                │ orderIndex      │
-       │                │ isPublished     │
-       │                └─────────────────┘
+┌──────────┐  1:N  ┌────────────────────────────────────────┐
+│   User   │──────►│                Story                   │
+├──────────┤       ├────────────────────────────────────────┤
+│ id       │       │ id, title, genre, tags, status         │
+│ loginId  │       │ promptTemplate, storyInfo              │ ← Phase 1
+│ password │       │ exampleDialogs, prologue               │ ← Phase 1
+│ nickname │       │ startContext, playGuide                │ ← Phase 1
+│ role     │       │ tagline, hashtags, maxOutput           │ ← Phase 4
+│          │       │ isAdult, target, conversationFormat    │ ← Phase 4
+└──────┬───┘       └───┬────────────────────────────────────┘
+       │               │ 1:N
+       │         ┌─────┼──────────────────┐
+       │         ▼     ▼                  ▼
+       │     Chapter  StoryStatDef    StoryEnding    StoryMedia
+       │              (Phase 2)       (Phase 3)      (Phase 5)
+       │                 │ 1:N           │ 1:N
+       │              StatLevel    EndingCondition
        │
-       │ N:M (via Like)  ┌─────────────────┐
-       ├────────────────►│      Like       │
-       │                 ├─────────────────┤
-       │                 │ id (PK)         │
-       │                 │ userId (FK)     │  unique(userId, storyId)
-       │                 │ storyId (FK)    │
-       │                 └─────────────────┘
+       │ 1:N    ┌──────────┐  1:N  ┌──────────────┐
+       ├───────►│Character │──────►│  ChatSession │
+       │        └──────────┘       └──────┬───────┘
+       │           │ 1:N                  │ 1:N
+       │        Keyword               Message
        │
-       │ N:M (via Bookmark)
-       ├────────────────►┌─────────────────┐
-       │                 │    Bookmark     │
-       │                 ├─────────────────┤
-       │                 │ id (PK)         │
-       │                 │ userId (FK)     │  unique(userId, storyId)
-       │                 │ storyId (FK)    │
-       │                 └─────────────────┘
-       │
-       │ 1:N            ┌─────────────────┐
-       └───────────────►│   Character     │
-                        ├─────────────────┤
-                        │ id (PK)         │
-                        │ creatorId (FK)  │
-                        │ name            │
-                        │ description     │
-                        │ personality     │
-                        │ backgroundStory │
-                        │ firstMessage    │
-                        │ avatar          │
-                        │ tags (JSON)     │
-                        │ visibility      │
-                        └────────┬────────┘
-                                 │ 1:N
-                                 ▼
-                        ┌─────────────────┐       ┌─────────────────┐
-                        │  ChatSession    │ 1:N   │    Message      │
-                        ├─────────────────┤──────►├─────────────────┤
-                        │ id (PK)         │       │ id (PK)         │
-                        │ userId (FK)     │       │ sessionId (FK)  │
-                        │ characterId (FK)│       │ role            │
-                        │ title           │       │ content         │
-                        │ createdAt       │       │ createdAt       │
-                        └─────────────────┘       └─────────────────┘
+       │ 1:N    ┌─────────────┐  1:N  ┌────────────────┐
+       └───────►│ PlaySession │──────►│  PlayMessage   │
+                └──────┬──────┘       │ (choices JSON) │
+                       │ 1:N          └────────────────┘
+                  PlayStatValue (Phase 2)
 ```
 
-**RBAC 역할 정의**
+**Phase 2 — 커스텀 스탯**
+```
+StoryStatDef: name, icon(10종), color(9종), minVal, maxVal, defaultVal, description
+  └── StatLevel: name, minVal, maxVal, prompt (레벨별 AI 지시)
+PlayStatValue: sessionId + statDefId + value (플레이 세션별 실시간 값)
+```
 
-| Role | 권한 |
-|------|------|
-| `USER` | 본인 스토리/캐릭터 CRUD · 채팅 · 좋아요/북마크 |
-| `ADMIN` | USER 전체 권한 + 타인 콘텐츠 관리 + 통계 조회 |
+**Phase 3 — 엔딩**
+```
+StoryEnding: grade(N/R/SR/SSR), name, prompt, epilogue, hint, minTurn, startTurn
+  └── EndingCondition: statDefId + operator(gt/gte/lt/lte/eq/ne) + value + groupId(AND/OR)
+```
+
+**Phase 5 — 미디어**
+```
+StoryMedia: storyId + category + situation + imageUrl + filename + fileSize
+```
 
 ---
 
 ## 5. API 설계
 
 ### 인증
-
 | Method | Path | 설명 | 인가 |
 |--------|------|------|------|
-| POST | `/api/auth/register` | 회원가입 | 없음 |
+| POST | `/api/auth/register` | 회원가입 (pw 1자+) | 없음 |
 | POST | `/api/auth/[...nextauth]` | 로그인/로그아웃 | NextAuth |
 
-### 스토리
+### 스토리 CRUD
+| Method | Path | 인가 |
+|--------|------|------|
+| GET | `/api/stories` | 없음 |
+| POST | `/api/stories` | USER |
+| GET/PATCH/DELETE | `/api/stories/[id]` | OWNER/ADMIN |
+| POST | `/api/stories/[id]/like` | USER |
+| POST | `/api/stories/[id]/bookmark` | USER |
 
+### 플레이
 | Method | Path | 설명 | 인가 |
 |--------|------|------|------|
-| GET | `/api/stories` | 공개 스토리 목록 | 없음 |
-| POST | `/api/stories` | 스토리 생성 | USER |
-| GET | `/api/stories/[id]` | 스토리 상세 | 조건부 |
-| PUT | `/api/stories/[id]` | 스토리 수정 | OWNER/ADMIN |
-| DELETE | `/api/stories/[id]` | 스토리 삭제 | OWNER/ADMIN |
-| POST | `/api/stories/[id]/like` | 좋아요 토글 | USER |
-| POST | `/api/stories/[id]/bookmark` | 북마크 토글 | USER |
+| POST | `/api/stories/[id]/play-message` | 단발 응답 | AUTH |
+| GET | `/api/stories/[id]/play-stream` | SSE 스트리밍 | AUTH |
+| POST | `/api/stories/[id]/play-prefetch` | 프리페치 | AUTH |
 
-### 챕터
-
-| Method | Path | 설명 | 인가 |
-|--------|------|------|------|
-| GET | `/api/stories/[id]/chapters` | 챕터 목록 | 조건부 |
-| POST | `/api/stories/[id]/chapters` | 챕터 생성 | OWNER/ADMIN |
-| GET | `/api/stories/[id]/chapters/[chapterId]` | 챕터 상세 | 조건부 |
-| PUT | `/api/stories/[id]/chapters/[chapterId]` | 챕터 수정 | OWNER/ADMIN |
-
-### 캐릭터
-
-| Method | Path | 설명 | 인가 |
-|--------|------|------|------|
-| GET | `/api/characters` | 공개 캐릭터 목록 | 없음 |
-| POST | `/api/characters` | 캐릭터 생성 | USER |
-| GET | `/api/characters/[id]` | 캐릭터 상세 | 조건부 |
-| PUT | `/api/characters/[id]` | 캐릭터 수정 | OWNER/ADMIN |
-| DELETE | `/api/characters/[id]` | 캐릭터 삭제 | OWNER/ADMIN |
+### Phase 2~5
+| Method | Path | 설명 |
+|--------|------|------|
+| CRUD | `/api/stories/[id]/stats/**` | 커스텀 스탯 |
+| CRUD | `/api/stories/[id]/endings/**` | 엔딩 |
+| CRUD | `/api/stories/[id]/media/**` | 미디어 |
+| POST | `/api/stories/[id]/media/generate` | SD 자동 생성 |
 
 ### 채팅
-
 | Method | Path | 설명 | 인가 |
 |--------|------|------|------|
-| POST | `/api/chat/sessions` | 세션 생성 | USER |
-| GET | `/api/chat/sessions/[sessionId]` | 세션 조회 | OWNER |
-| DELETE | `/api/chat/sessions/[sessionId]` | 세션 삭제 | OWNER |
-| GET | `/api/chat/sessions/[sessionId]/messages` | 메시지 목록 | OWNER |
+| GET | `/api/chat/sessions/[id]/stream` | SSE 스트리밍 | OWNER |
 
-### 사용자
-
+### AI / 이미지
 | Method | Path | 설명 | 인가 |
 |--------|------|------|------|
-| GET | `/api/users/me/stories` | 내 스토리 | USER |
-| GET | `/api/users/me/characters` | 내 캐릭터 | USER |
-| GET | `/api/users/me/bookmarks` | 내 북마크 | USER |
-
-### 관리자
-
-| Method | Path | 설명 | 인가 |
-|--------|------|------|------|
-| GET | `/api/admin/stats` | 통계 | ADMIN |
+| POST | `/api/ai/story-profile` | 제목+소개 생성 | AUTH |
+| POST | `/api/generate/image` | SD 생성 (samplerName) | AUTH |
+| GET | `/api/sd/health` | SD 상태 확인 | 없음 |
 
 ---
 
 ## 6. 인증 & 인가 흐름
 
 ```
-로그인 요청
+로그인 요청 (ID/PW)
     │
     ▼
 NextAuth Credentials Provider
-    │  ID/PW 검증 (bcrypt)
+    │  bcrypt 검증
     ▼
-JWT 세션 토큰 발급 (NEXTAUTH_SECRET으로 서명)
+JWT 세션 발급 (NEXTAUTH_SECRET)
     │
     ▼
-쿠키에 세션 저장 (httpOnly, secure)
+쿠키 저장 (httpOnly, secure)
     │
     ▼
 API 요청 시:
-
-  requireAuth()          → 로그인 여부만 확인
-  requireAdmin()         → ADMIN 역할 확인
-  requireOwnerOrAdmin()  → 리소스 소유자 또는 ADMIN 확인
-       │
-       │ 실패 시
-       ▼
-  401 Unauthorized / 403 Forbidden 반환
-```
-
-**RBAC 미들웨어 (lib/rbac.ts)**
-
-```typescript
-// 사용 예시
-export async function GET(req: Request) {
-  const session = await requireAuth()      // 미인증 시 401
-  // ...
-}
-
-export async function DELETE(req: Request, { params }) {
-  const session = await requireOwnerOrAdmin(params.id, 'story')
-  // ...
-}
+  requireAuth()          → 미인증 → 401
+  requireAdmin()         → USER → 403
+  requireOwnerOrAdmin()  → 비소유자 → 403
 ```
 
 ---
@@ -343,90 +269,117 @@ export async function DELETE(req: Request, { params }) {
 ## 7. AI 채팅 파이프라인
 
 ```
-사용자 메시지 입력
-        │
-        ▼
-  Socket.IO 이벤트 emit
-  ('chat:message', { sessionId, content })
-        │
-        ▼
-  Socket.IO 서버 (socket-server/index.ts)
-        │
-        ▼
-  lib/memory.ts
-  메모리 4요소 로드:
-  ┌──────────────────────────────┐
-  │ 1. 캐릭터 페르소나             │
-  │ 2. 대화 이력 (최근 N턴)        │
-  │ 3. 사용자 관계 기록            │
-  │ 4. 월드/스토리 컨텍스트        │
-  └──────────────────────────────┘
-        │
-        ▼
-  lib/ai/promptBuilder.ts
-  L1~L6 프롬프트 조립:
-  ┌──────────────────────────────┐
-  │ L1: 시스템 (캐릭터 기본 설정) │
-  │ L2: 세계관 / 배경              │
-  │ L3: 관계 컨텍스트              │
-  │ L4: 대화 이력                  │
-  │ L5: 현재 메시지                │
-  │ L6: 응답 지침                  │
-  └──────────────────────────────┘
-        │
-        ▼
-  lib/ai/claude.ts
-  child_process.spawn('claude', [...])
-  Claude CLI 호출 (로컬 세션 재사용)
-        │
-        │ stdout 스트림
-        ▼
-  Socket.IO emit('chat:stream', chunk)
-  → 클라이언트에 청크 단위 전송
-        │
-        ▼
-  스트림 종료 시 DB 저장
-  (Message 레코드 생성)
-        │
-        ▼
-  클라이언트 UI 업데이트
+사용자 메시지
+    ▼
+Socket.IO emit / SSE fetch
+    ▼
+lib/memory.ts — 메모리 4요소 로드
+  1. 캐릭터 페르소나
+  2. 대화 이력 (최근 N턴)
+  3. 사용자 관계 기록
+  4. 월드/스토리 컨텍스트
+    ▼
+lib/ai/promptBuilder.ts — L1~L6 조립
+    ▼
+lib/ai/claude.ts — child_process.spawn('claude')
+    │  signal(AbortSignal) 전달 시 클라이언트 끊김 → SIGTERM
+    ▼
+stdout 스트림 → Socket.IO chunk / SSE chunk
+    ▼
+완료 시 DB 저장 (Message)
+```
+
+**SSE 스트림 안정화 (`lib/ai/sse.ts`)**
+```
+클라이언트 disconnect
+    ▼
+ReadableStream.cancel() → AbortController.abort()
+    ▼
+streamClaude signal 수신 → Claude 프로세스 SIGTERM
+    ▼
+SSEController.send() — closed 플래그 가드 → enqueue 호출 스킵
+    (ERR_INVALID_STATE 크래시 방지)
 ```
 
 ---
 
-## 8. 실시간 통신 (Socket.IO)
+## 8. SD 이미지 생성 파이프라인
+
+```
+한국어 프롬프트 입력
+    ▼
+lib/ai/imageGen.ts
+    │
+    ├── askClaude() — 한국어→영어 번역 + 품질 부스터 추가
+    │   ("masterpiece, best quality, highly detailed" 자동 삽입)
+    │
+    ├── lib/ai/sdwebui.ts → POST http://localhost:7860/sdapi/v1/txt2img
+    │   { prompt(EN), negative_prompt, width:512, height:768,
+    │     steps:28, cfg_scale:7, sampler_name:"DPM++ 2M Karras" }
+    │
+    ├── lib/sdStorage.ts — base64 PNG → public/media/{storyId}/{ts}_{hex}.png
+    │
+    └── Prisma — StoryMedia 레코드 생성
+         { storyId, category, situation, imageUrl, filename, fileSize }
+```
+
+**ImageGenModal UI (SD 스타일)**
+```
+[SD 연결 상태 배지] — /api/sd/health 실시간 확인
+[긍정 프롬프트] [부정 프롬프트]
+[샘플러 선택] [시드 입력 + 랜덤 🎲 + 재사용]
+[Steps 슬라이더] [CFG Scale 슬라이더]
+[비율 프리셋: 세로2:3 / 정방형 / 가로3:2 / HD세로]
+[직접 W/H 슬라이더 (접이식)]
+[이미지 생성 버튼] → [스캔라인 애니메이션]
+[결과: Seed 표시 / 다운로드 / 커버에 적용]
+```
+
+**SD 모델 관리 API**
+```
+GET  /sdapi/v1/sd-models            설치된 모델 목록 조회
+POST /sdapi/v1/refresh-checkpoints  models/ 폴더 재스캔
+GET  /sdapi/v1/options              활성 모델 확인 (sd_model_checkpoint)
+POST /sdapi/v1/options              활성 모델 변경 (서버 재시작 없이 전환)
+```
+
+**커버 이미지 일괄 생성**
+```
+scripts/generate-covers.mjs
+    │
+    ├── 장르 자동 판별 (제목 키워드 기반)
+    │   무협 / 판타지 / 역사 / 로맨스 / 미스터리 / SF / 학원 / 일상
+    │
+    ├── 장르별 SD 프롬프트 → SD txt2img (512×768)
+    │
+    └── base64 → Story.coverImage (DB 직접 저장)
+```
+
+---
+
+## 9. 실시간 통신 (Socket.IO)
 
 ```
 클라이언트 (:3000)          Socket.IO 서버 (:3001)
-      │                              │
-      │── connect ──────────────────►│
-      │                              │
-      │── chat:message ─────────────►│ 메시지 수신
-      │                              │   │
-      │                              │   └─► Claude CLI 호출
-      │                              │
-      │◄── chat:stream (chunk) ──────│ 응답 청크 스트리밍
-      │◄── chat:stream (chunk) ──────│
-      │◄── chat:stream (chunk) ──────│
-      │◄── chat:done ───────────────│ 완료 신호
-      │                              │
-      │── disconnect ───────────────►│
+      │── connect ─────────────────────►│
+      │── chat:message ────────────────►│ → Claude CLI
+      │◄── chat:stream (chunk) ─────────│
+      │◄── chat:done ───────────────────│
+      │── disconnect ──────────────────►│
 ```
-
-**이벤트 목록**
 
 | 이벤트 | 방향 | 설명 |
 |--------|------|------|
-| `chat:message` | Client → Server | 사용자 메시지 전송 |
-| `chat:stream` | Server → Client | AI 응답 청크 스트리밍 |
-| `chat:done` | Server → Client | 스트리밍 완료 |
-| `chat:error` | Server → Client | 오류 발생 |
-| `typing:start` | Server → Client | AI 타이핑 시작 표시 |
-| `typing:stop` | Server → Client | AI 타이핑 종료 |
+| `chat:message` | C→S | 사용자 메시지 |
+| `chat:stream` | S→C | AI 응답 청크 |
+| `chat:done` | S→C | 완료 |
+| `chat:error` | S→C | 오류 |
+
+**SSE 대체:** `/api/chat/sessions/[sessionId]/stream` (Socket.IO 미사용 환경용)
 
 ---
 
-## 9. 프론트엔드 구조
+## 10. 프론트엔드 구조
 
 ### 페이지 라우팅
 
@@ -434,140 +387,85 @@ export async function DELETE(req: Request, { params }) {
 /                          홈 (공개 스토리 피드)
 ├── /login                 로그인
 ├── /register              회원가입
-├── /characters            캐릭터 목록
-│   └── /[id]              캐릭터 상세
+├── /characters/[id]       캐릭터 상세
 ├── /stories/[id]          스토리 상세
-├── /story/[id]/play       스토리 플레이 (채팅형)
-├── /chat/[sessionId]      캐릭터 채팅
-└── /my                    내 콘텐츠 관리
-    ├── /stories/new       소설 작성
-    ├── /stories/[id]/edit 소설 수정
-    ├── /characters/new    캐릭터 생성
-    └── /characters/[id]/edit 캐릭터 수정
+├── /story/[id]/play       스토리 플레이 (SSE)
+├── /chat/[sessionId]      캐릭터 채팅 (Socket.IO + SSE)
+└── /my
+    ├── /stories/new           7탭 생성 (프로필→설정→시작→스탯→엔딩→미디어→공개)
+    └── /stories/[id]/edit     7탭 편집 (동일 구조)
 ```
 
-### 상태 관리 전략
+### 스토리 편집 폼 상태 (FormState)
 
-| 상태 유형 | 도구 | 용도 |
-|-----------|------|------|
-| 서버 데이터 | SWR | API 데이터 캐싱 · 재검증 |
-| 클라이언트 상태 | Zustand | UI 상태 · 채팅 스트림 버퍼 |
-| 세션 | NextAuth | 인증 상태 |
-| 폼 | React 로컬 state | 입력 폼 |
+```typescript
+type FormState = {
+  // 기본
+  title, summary, description, genre, tags, status, visibility, coverImage,
+  // Phase 1
+  promptTemplate, storyInfo, exampleDialogs, prologue, startContext, playGuide,
+  // Phase 4
+  tagline, hashtags, maxOutput, isAdult, target, conversationFormat,
+}
+```
+
+**React 훅 규칙 준수:**  
+`new/page.tsx`에서 모든 `useState`/`useRef`/`useEffect`를 조건부 early return 이전에 선언. 인증 리다이렉트는 `useEffect`로 처리.
 
 ### 컴포넌트 계층
 
 ```
 app/(main)/layout.tsx
     ├── Header
-    │   ├── 네비게이션 링크
-    │   └── 사용자 프로필 드롭다운
-    ├── Sidebar
-    │   └── 메뉴 항목
-    └── {children}  (각 페이지)
-        ├── SectionRow
-        │   └── StoryCard / CharacterCard
-        └── (채팅 페이지)
-            ├── MessageBubble
-            ├── TypingIndicator
-            └── MessageInput
+    ├── Sidebar (에피소드 패널: 채팅+플레이 합산)
+    └── {children}
+        └── (스토리 만들기)
+            ├── TabBar (7탭)
+            ├── ImageGenModal (SD 스타일)
+            └── (스탯/엔딩/미디어 탭은 edit에서만 활성)
 ```
 
 ---
 
-## 10. 에이전트 개발 아키텍처
-
-SAGA 개발은 Claude Code의 멀티 에이전트 구조로 진행됩니다.
+## 11. 에이전트 개발 아키텍처
 
 ```
 사용자 요청
-    │
     ▼
 총괄 에이전트 (saga-director)
-    │  요청 유형 분석 및 에이전트 위임
     ▼
-┌───────────┬───────────┬───────────┬───────────┐
-│  기획     │  개발     │  TDD      │  리뷰     │
-│  에이전트 │  에이전트 │  에이전트 │  에이전트 │
-│  /plan    │  /dev     │  /test    │  /review  │
-├───────────┼───────────┼───────────┼───────────┤
-│ API 설계  │ 컴포넌트  │ Vitest    │ 보안 검토 │
-│ DB 스키마 │ API Route │ 테스트    │ 품질 점검 │
-│ 기능 명세 │ 유틸 코드 │ 엣지케이스│ 성능 분석 │
-└───────────┴───────────┴───────────┴───────────┘
-```
-
-**에이전트 설정 파일**
-
-```
-.claude/
-├── commands/
-│   ├── plan.md       # /plan 슬래시 커맨드
-│   ├── dev.md        # /dev 슬래시 커맨드
-│   ├── test.md       # /test 슬래시 커맨드
-│   ├── review.md     # /review 슬래시 커맨드
-│   └── saga.md       # /saga 총괄 커맨드
-└── agents/
-    ├── saga-director.md
-    ├── plan.md
-    ├── dev.md
-    ├── test.md
-    └── review.md
+┌──────────┬──────────┬──────────┬──────────┐
+│  /plan   │  /dev    │  /test   │ /review  │
+│ API설계  │ 컴포넌트 │ Vitest   │ 보안검토 │
+│ DB스키마 │ API Route│ 테스트   │ 품질점검 │
+└──────────┴──────────┴──────────┴──────────┘
 ```
 
 ---
 
-## 11. 확장 로드맵
+## 12. 확장 로드맵
 
-### 단기 (현재 → SQLite 5만 건)
+### 단기 (현재 SQLite)
+- 관리자 UI (`/admin/*`)
+- 검색/탐색 페이지
+- 댓글 시스템
 
+### 중기
 ```
-현재 스택
-Next.js + SQLite + Claude CLI
-```
-
-### 중기 (데이터 증가 시)
-
-```
-PostgreSQL 전환
-- prisma/schema.prisma datasource 1줄 변경
-- npm run db:push 재실행
-
-Redis 추가 (선택)
-- 세션 캐싱
-- 실시간 이벤트 큐
+PostgreSQL 전환 (schema.prisma datasource 1줄 변경)
+Redis (세션 캐싱, 실시간 이벤트 큐)
 ```
 
-### 장기 (트래픽 증가 시)
-
+### 장기
 ```
 현재                    →   확장
-─────────────────────────────────────────────
 SQLite                  →   PostgreSQL (Docker/RDS)
-로컬 Claude CLI         →   Anthropic API (유료)
+로컬 Claude CLI         →   Anthropic API
 로컬 SD WebUI           →   외부 이미지 생성 API
 단일 서버               →   Vercel/Railway 배포
 Socket.IO 단일 프로세스  →   Redis Pub/Sub 멀티 인스턴스
 ```
 
-**PostgreSQL 전환 단계**
-
-```bash
-# 1. Docker로 PostgreSQL 실행
-docker run -d --name saga-db \
-  -e POSTGRES_PASSWORD=saga1234 \
-  -e POSTGRES_DB=sagadb \
-  -p 5432:5432 postgres:16-alpine
-
-# 2. .env 업데이트
-DATABASE_URL="postgresql://postgres:saga1234@localhost:5432/sagadb"
-
-# 3. 스키마 마이그레이션
-npm run db:push
-npm run db:seed
-```
-
 ---
 
-*이 문서는 SAGA 프로젝트의 현재 구현 상태를 기준으로 작성되었습니다.*  
-*변경 시 이 파일을 함께 업데이트하세요.*
+*SAGA 아키텍처 문서 v3.1 — 2026-05-20*

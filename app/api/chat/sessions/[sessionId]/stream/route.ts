@@ -13,6 +13,7 @@ import {
   buildUserNoteLayer,
 } from "@/lib/ai/promptBuilder";
 import { buildContextMessages, CONTEXT_WINDOW_SIZE } from "@/lib/memory";
+import { createSSEStream } from "@/lib/ai/sse";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = prisma as unknown as any;
@@ -119,56 +120,37 @@ export async function POST(
   }
 
   // SSE 스트림 반환
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    async start(controller) {
-      const send = (data: object) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
-      };
-
-      await streamClaude({
-        systemPrompt,
-        messages: contextMessages,
-        model: session.model,
-        onChunk: (chunk) => {
-          send({ type: "chunk", text: chunk });
-        },
-        onDone: async (fullText) => {
-          try {
-            // ASSISTANT 메시지 DB 저장
-            const assistantMessage = await prisma.message.create({
-              data: { sessionId, role: "ASSISTANT", content: fullText.trim() },
-            });
-            await prisma.chatSession.update({
-              where: { id: sessionId },
-              data: { updatedAt: new Date() },
-            });
-            send({
-              type: "done",
-              userMessageId: userMessage.id,
-              assistantMessageId: assistantMessage.id,
-              assistantContent: fullText.trim(),
-              createdAt: assistantMessage.createdAt.toISOString(),
-            });
-          } catch (e) {
-            send({ type: "error", message: String(e) });
-          }
-          controller.close();
-        },
-        onError: (err) => {
-          send({ type: "error", message: err.message });
-          controller.close();
-        },
-      });
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      "Connection": "keep-alive",
-      "X-Accel-Buffering": "no",
-    },
+  return createSSEStream(async (ctrl) => {
+    await streamClaude({
+      systemPrompt,
+      messages: contextMessages,
+      model: session.model,
+      signal: ctrl.signal,
+      onChunk: (chunk) => ctrl.send({ type: "chunk", text: chunk }),
+      onDone: async (fullText) => {
+        try {
+          // ASSISTANT 메시지 DB 저장
+          const assistantMessage = await prisma.message.create({
+            data: { sessionId, role: "ASSISTANT", content: fullText.trim() },
+          });
+          await prisma.chatSession.update({
+            where: { id: sessionId },
+            data: { updatedAt: new Date() },
+          });
+          ctrl.send({
+            type: "done",
+            userMessageId: userMessage.id,
+            assistantMessageId: assistantMessage.id,
+            assistantContent: fullText.trim(),
+            createdAt: assistantMessage.createdAt.toISOString(),
+          });
+        } catch (e) {
+          console.error("[chat/stream] DB 저장 오류:", e);
+          ctrl.send({ type: "error", message: String(e) });
+        }
+        ctrl.close();
+      },
+      onError: (err) => ctrl.error(err.message),
+    });
   });
 }

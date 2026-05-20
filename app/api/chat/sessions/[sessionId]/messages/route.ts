@@ -7,6 +7,7 @@ import { withDynamicHandler } from "@/lib/api-handler";
 import { requireAuth } from "@/lib/rbac";
 import { validateSendMessage } from "@/lib/validators/chat";
 import { serializeMessage } from "@/lib/serializers/chat";
+import { Prisma } from "@prisma/client";
 import {
   buildCharacterSystemPrompt,
   detectKeywords,
@@ -75,29 +76,36 @@ export const GET = withDynamicHandler<SessionParams>(
     }
 
     const { searchParams } = req.nextUrl;
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10) || 1);
-    const limitRaw = parseInt(searchParams.get("limit") ?? "50", 10) || 50;
+    const cursor = searchParams.get("cursor") ?? null;
+    const limitRaw = parseInt(searchParams.get("limit") ?? "30", 10) || 30;
     const limit = Math.min(100, Math.max(1, limitRaw));
-    const skip = (page - 1) * limit;
 
-    const [messages, total] = await Promise.all([
-      prisma.message.findMany({
-        where: { sessionId },
-        orderBy: { createdAt: "asc" },
-        skip,
-        take: limit,
-      }),
-      prisma.message.count({ where: { sessionId } }),
-    ]);
+    let whereClause: Prisma.MessageWhereInput = { sessionId };
+
+    if (cursor) {
+      const cursorMsg = await prisma.message.findUnique({
+        where: { id: cursor },
+        select: { createdAt: true },
+      });
+      if (cursorMsg) {
+        whereClause = { sessionId, createdAt: { lt: cursorMsg.createdAt } };
+      }
+    }
+
+    const rows = await prisma.message.findMany({
+      where: whereClause,
+      orderBy: { createdAt: "desc" },
+      take: limit + 1,
+    });
+
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const messages = sliced.reverse().map(serializeMessage);
 
     return NextResponse.json({
-      messages: messages.map(serializeMessage),
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
+      messages,
+      hasMore,
+      nextCursor: hasMore && messages.length > 0 ? messages[0].id : null,
     });
   }
 );

@@ -14,6 +14,7 @@ type GenerateImageBody = {
   steps?: unknown;
   cfgScale?: unknown;
   seed?: unknown;
+  samplerName?: unknown;
 };
 
 export const POST = withHandler(async (req: NextRequest) => {
@@ -56,6 +57,7 @@ export const POST = withHandler(async (req: NextRequest) => {
   const cfgScale = typeof body.cfgScale === "number" ? Math.min(20, Math.max(1, body.cfgScale)) : 7;
   const seed = typeof body.seed === "number" ? body.seed : -1;
   const negativePrompt = typeof body.negativePrompt === "string" ? body.negativePrompt : undefined;
+  const samplerName = typeof body.samplerName === "string" ? body.samplerName : undefined;
 
   try {
     const result = await txt2img({
@@ -66,6 +68,7 @@ export const POST = withHandler(async (req: NextRequest) => {
       steps,
       cfgScale,
       seed,
+      samplerName,
     });
 
     return NextResponse.json({

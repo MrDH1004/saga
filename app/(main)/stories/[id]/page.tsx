@@ -3,6 +3,7 @@
 // 스토리 상세 페이지
 // 커버 이미지 + 메타 정보 + 좋아요/북마크 토글 + 챕터 목록 + 이어하기
 import { useState, useEffect } from "react";
+import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -210,6 +211,7 @@ export default function StoryDetailPage({
   params: { id: string };
 }) {
   const router = useRouter();
+  const { data: session } = useSession();
   const { id } = params;
 
   // 이어하기: localStorage에서 진행 상황 복원
@@ -257,8 +259,11 @@ export default function StoryDetailPage({
     ? story.chapters.find((ch) => ch.id === resumeChapterId)
     : null;
 
-  // 첫 번째 챕터 ID (플레이 시작용)
-  const firstPublishedChapter = story.chapters.find((ch) => ch.isPublished);
+  // 소유자는 미발행 챕터도 플레이 가능 (테스트 목적)
+  const isOwner = session?.user?.id === story.author.id;
+  const firstPlayableChapter = isOwner
+    ? story.chapters[0]
+    : story.chapters.find((ch) => ch.isPublished);
 
   return (
     <div className="min-h-screen">
@@ -350,10 +355,10 @@ export default function StoryDetailPage({
             )}
 
             {/* 플레이 버튼 영역 */}
-            {firstPublishedChapter ? (
+            {firstPlayableChapter ? (
               <div className="flex flex-col gap-2">
                 {/* 이어하기 (진행 기록이 있을 때) */}
-                {resumeChapter && resumeChapter.id !== firstPublishedChapter.id && (
+                {resumeChapter && resumeChapter.id !== firstPlayableChapter.id && (
                   <Link
                     href={`/story/${id}/play?chapter=${resumeChapter.id}`}
                     className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-8 py-3 bg-red text-white text-sm font-semibold rounded-xl hover:bg-red/90 transition-colors"
@@ -367,10 +372,10 @@ export default function StoryDetailPage({
                 )}
                 {/* 처음부터 / 첫 플레이 */}
                 <Link
-                  href={`/story/${id}/play?chapter=${firstPublishedChapter.id}`}
+                  href={`/story/${id}/play?chapter=${firstPlayableChapter.id}`}
                   className={[
                     "inline-flex items-center justify-center gap-2 w-full sm:w-auto px-8 py-3 text-sm font-semibold rounded-xl transition-colors",
-                    resumeChapter && resumeChapter.id !== firstPublishedChapter.id
+                    resumeChapter && resumeChapter.id !== firstPlayableChapter.id
                       ? "bg-bg3 text-t2 hover:bg-bg2 hover:text-t1"
                       : "bg-red text-white hover:bg-red/90",
                   ].join(" ")}
