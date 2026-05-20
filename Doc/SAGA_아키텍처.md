@@ -1,6 +1,6 @@
 # SAGA 시스템 아키텍처
 
-> 최종 수정: 2026-05-20 (SSE 안정화 + SD 모델 관리 + 커버 이미지 일괄 생성 반영)
+> 최종 수정: 2026-05-20 (코드 분리 리팩터링 반영 — playParser, playPromptBuilder, UI 컴포넌트 분리)
 
 ---
 
@@ -101,7 +101,7 @@ saga/
 │   │   ├── generate/image/route.ts        # samplerName 지원
 │   │   ├── sd/health/route.ts
 │   │   ├── stories/[id]/
-│   │   │   ├── play-stream/route.ts       # SSE 플레이
+│   │   │   ├── play-stream/route.ts       # SSE 플레이 (180줄, playParser·playPromptBuilder 분리)
 │   │   │   ├── play-prefetch/route.ts
 │   │   │   ├── stats/route.ts             # Phase 2
 │   │   │   ├── stats/[statId]/route.ts
@@ -110,14 +110,17 @@ saga/
 │   │   │   ├── media/route.ts             # Phase 5
 │   │   │   ├── media/generate/route.ts    # SD 자동 생성
 │   │   │   └── media/[mediaId]/route.ts
-│   │   └── chat/sessions/[sessionId]/stream/route.ts  # SSE 채팅
+│   │   └── chat/sessions/[sessionId]/stream/route.ts  # SSE 채팅 (any 제거)
 │
 ├── components/
 │   ├── layout/Header.tsx
 │   ├── layout/Sidebar.tsx
 │   └── ui/
-│       ├── ImageGenModal.tsx   # SD 스타일 (샘플러·시드·비율 프리셋)
-│       └── ModelDropdown.tsx   # Claude 모델 선택
+│       ├── ImageGenModal.tsx      # SD 스타일 메인 모달 (280줄, 분리 컴포넌트 조합)
+│       ├── SliderField.tsx        # 범용 슬라이더 필드 (Steps·CFG Scale 등)
+│       ├── SdStatusBadge.tsx      # SD 서버 연결 상태 배지
+│       ├── GeneratingAnimation.tsx # 스캔라인 생성 애니메이션 (animate-scanline)
+│       └── ModelDropdown.tsx      # Claude 모델 선택
 │
 ├── lib/
 │   ├── prisma.ts
@@ -130,11 +133,16 @@ saga/
 │   ├── serializers/story.ts
 │   ├── validators/story.ts     # coverImage 길이 제한 없음
 │   └── ai/
-│       ├── claude.ts           # streamClaude: AbortSignal 지원
-│       ├── promptBuilder.ts
-│       ├── imageGen.ts         # 한국어→영어 번역 + SD 통합
-│       ├── sdwebui.ts          # SD WebUI HTTP 클라이언트
-│       └── sse.ts              # SSE 공통 유틸 (closed 가드 + AbortSignal)
+│       ├── claude.ts              # streamClaude: AbortSignal 지원
+│       ├── promptBuilder.ts       # L1~L6 캐릭터 채팅 프롬프트 조립
+│       ├── playParser.ts          # parseAIResponseServer, parseCustomStatsUpdate,
+│       │                          #   matchMediaFromScene, checkEndingConditions
+│       │                          #   타입: StatDef, EndingDef, MediaItemRef
+│       ├── playPromptBuilder.ts   # buildPlaySystemPrompt
+│       │                          #   타입: PlayerSetup, CurrentStatus
+│       ├── imageGen.ts            # 한국어→영어 번역 + SD 통합
+│       ├── sdwebui.ts             # SD WebUI HTTP 클라이언트
+│       └── sse.ts                 # SSE 공통 유틸 (closed 가드 + AbortSignal)
 │
 ├── prisma/schema.prisma        # Phase 1~5 스키마
 ├── socket-server/index.ts
@@ -289,6 +297,27 @@ stdout 스트림 → Socket.IO chunk / SSE chunk
 완료 시 DB 저장 (Message)
 ```
 
+**채팅 스트리밍 any 제거:**  
+`chat/sessions/[sessionId]/stream/route.ts`에서 `prisma as unknown as any` 패턴을 제거하고 `prisma.character.findUnique`를 직접 호출.
+
+**스토리 플레이 파이프라인 (`play-stream/route.ts`)**
+```
+사용자 선택
+    ▼
+lib/ai/playPromptBuilder.ts
+    │  buildPlaySystemPrompt(PlayerSetup, CurrentStatus)
+    ▼
+lib/ai/claude.ts — SSE 스트리밍
+    ▼
+lib/ai/playParser.ts
+    ├── parseAIResponseServer()     — [STORY]/[STATUS_UPDATE]/[CHOICES] 파싱
+    ├── parseCustomStatsUpdate()    — 스탯 변경값 추출
+    ├── matchMediaFromScene()       — 장면 → 미디어 매칭
+    └── checkEndingConditions()     — 엔딩 조건 평가
+    ▼
+DB 저장 (PlayMessage) + SSE chunk 전송
+```
+
 **SSE 스트림 안정화 (`lib/ai/sse.ts`)**
 ```
 클라이언트 disconnect
@@ -323,16 +352,33 @@ lib/ai/imageGen.ts
          { storyId, category, situation, imageUrl, filename, fileSize }
 ```
 
-**ImageGenModal UI (SD 스타일)**
+**ImageGenModal UI (SD 스타일, 468줄 → 280줄로 분리)**
+
+| 컴포넌트 | 역할 |
+|---------|------|
+| `ImageGenModal.tsx` | 상태 관리 + API 호출 메인 컨테이너 |
+| `SdStatusBadge.tsx` | SD 연결 상태 배지 (`/api/sd/health` 확인) |
+| `SliderField.tsx` | Steps·CFG Scale 슬라이더 (범용) |
+| `GeneratingAnimation.tsx` | `animate-scanline` 기반 스캔라인 애니메이션 |
+
 ```
-[SD 연결 상태 배지] — /api/sd/health 실시간 확인
+[SdStatusBadge] — /api/sd/health 실시간 확인
 [긍정 프롬프트] [부정 프롬프트]
-[샘플러 선택] [시드 입력 + 랜덤 🎲 + 재사용]
-[Steps 슬라이더] [CFG Scale 슬라이더]
+[샘플러 선택] [시드 입력 + 랜덤 + 재사용]
+[SliderField: Steps] [SliderField: CFG Scale]
 [비율 프리셋: 세로2:3 / 정방형 / 가로3:2 / HD세로]
 [직접 W/H 슬라이더 (접이식)]
-[이미지 생성 버튼] → [스캔라인 애니메이션]
+[이미지 생성 버튼] → [GeneratingAnimation: animate-scanline]
 [결과: Seed 표시 / 다운로드 / 커버에 적용]
+```
+
+**Tailwind 커스텀 애니메이션 (`tailwind.config.ts`)**
+```typescript
+// keyframes
+scanline: { '0%': { transform: 'translateY(-100%)' },
+             '100%': { transform: 'translateY(100%)' } }
+// animation
+scanline: 'scanline 1.5s linear infinite'
 ```
 
 **SD 모델 관리 API**
@@ -468,4 +514,4 @@ Socket.IO 단일 프로세스  →   Redis Pub/Sub 멀티 인스턴스
 
 ---
 
-*SAGA 아키텍처 문서 v3.1 — 2026-05-20*
+*SAGA 아키텍처 문서 v3.2 — 2026-05-20*

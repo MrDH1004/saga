@@ -1,7 +1,7 @@
 # SAGA — AI 소설·캐릭터 채팅 플랫폼 개발 문서
 
 > **개인 PC 베타 운용 기준** | 무료 스택 | 로컬 우선 설계  
-> 최종 업데이트: 2026-05-20 (SSE 안정화 + 커버 이미지 일괄 생성 반영)
+> 최종 업데이트: 2026-05-20 (코드 분리 리팩터링 반영 — playParser, playPromptBuilder, UI 컴포넌트 분리)
 
 ---
 
@@ -104,7 +104,10 @@ saga/
 │   ├── layout/Sidebar.tsx
 │   ├── layout/MainLayoutClient.tsx
 │   ├── ui/
-│   │   ├── ImageGenModal.tsx       # SD 스타일 이미지 생성 모달 (전면 재설계)
+│   │   ├── ImageGenModal.tsx       # SD 스타일 이미지 생성 모달 (SliderField·SdStatusBadge·GeneratingAnimation 분리 후 280줄)
+│   │   ├── SliderField.tsx         # Steps·CFG Scale 등 범용 슬라이더 필드 컴포넌트
+│   │   ├── SdStatusBadge.tsx       # SD 서버 연결 상태 배지 (실시간 health 확인)
+│   │   ├── GeneratingAnimation.tsx # 스캔라인 생성 애니메이션 (animate-scanline 클래스)
 │   │   ├── ModelDropdown.tsx       # Claude 모델 선택 드롭다운
 │   │   ├── StoryCard.tsx
 │   │   ├── SectionRow.tsx
@@ -133,7 +136,9 @@ saga/
 │   │   └── chat.ts
 │   └── ai/
 │       ├── claude.ts               # streamClaude: AbortSignal 지원 (클라이언트 끊김 시 프로세스 종료)
-│       ├── promptBuilder.ts
+│       ├── promptBuilder.ts        # L1~L6 캐릭터 채팅 프롬프트 조립
+│       ├── playParser.ts           # parseAIResponseServer, parseCustomStatsUpdate, matchMediaFromScene, checkEndingConditions + 관련 타입(StatDef, EndingDef, MediaItemRef 등)
+│       ├── playPromptBuilder.ts    # buildPlaySystemPrompt, PlayerSetup, CurrentStatus 타입
 │       ├── imageGen.ts             # 한국어→영어 번역 + SD txt2img + DB 저장
 │       ├── sdwebui.ts              # SD WebUI HTTP 클라이언트
 │       └── sse.ts                  # SSE 공통 유틸 (closed 가드 + AbortSignal 노출)
@@ -343,14 +348,20 @@ GET    /api/admin/stats            [ADMIN]
 
 ### AI 이미지 생성 모달 (ImageGenModal)
 
-SD WebUI 스타일 재설계:
-- SD 연결 상태 배지 (실시간 `/api/sd/health` 확인)
+SD WebUI 스타일 재설계 후 세 개의 분리 컴포넌트로 구성 (468줄 → 280줄):
+
+| 컴포넌트 | 역할 |
+|---------|------|
+| `ImageGenModal.tsx` | 상태 조합 및 API 호출 메인 컨테이너 |
+| `SliderField.tsx` | Steps·CFG Scale 슬라이더 + 현재값 표시 (범용) |
+| `SdStatusBadge.tsx` | SD 서버 연결 상태 배지 (`/api/sd/health` 실시간 확인) |
+| `GeneratingAnimation.tsx` | 스캔라인 생성 애니메이션 (`animate-scanline` Tailwind 키프레임) |
+
+기능 목록:
 - 긍정/부정 프롬프트 (font-mono 입력창)
-- 샘플러 선택 (DPM++ 2M Karras 외 7종)
-- Steps·CFG Scale 슬라이더 + 현재값 표시
+- 샘플러 선택 (DPM++ 2M Karras 외 7종, `samplerName` API 연동)
 - 비율 프리셋 (세로 2:3 / 정방형 / 가로 3:2 / HD 세로)
 - 시드 입력 + 랜덤 주사위 버튼 + 이전 시드 재사용
-- 생성 중 스캔라인 애니메이션
 - 결과: 다운로드 + "커버에 적용" 버튼
 
 ### SD 이미지 생성 파이프라인 (`lib/ai/imageGen.ts`)
@@ -388,7 +399,14 @@ node scripts/generate-covers.mjs
 - 요청 간 300ms 딜레이로 SD 서버 과부하 방지
 - `where: { coverImage: null }` 조건 제거 시 전체 재생성 모드
 
-### 스토리 플레이 시스템
+### 스토리 플레이 시스템 (`lib/ai/playParser.ts` + `lib/ai/playPromptBuilder.ts`)
+
+`play-stream/route.ts`가 590줄에서 180줄로 축소되고 로직이 두 모듈로 분리됨:
+
+| 모듈 | 내보내는 심볼 |
+|------|-------------|
+| `lib/ai/playParser.ts` | `parseAIResponseServer`, `parseCustomStatsUpdate`, `matchMediaFromScene`, `checkEndingConditions` + 타입 `StatDef`, `EndingDef`, `MediaItemRef` |
+| `lib/ai/playPromptBuilder.ts` | `buildPlaySystemPrompt` + 타입 `PlayerSetup`, `CurrentStatus` |
 
 **AI 응답 형식:**
 ```
@@ -433,6 +451,7 @@ node scripts/generate-covers.mjs
 
 - Socket.IO 실시간 스트리밍 (`:3001`)
 - SSE 대체 스트리밍 (`/api/chat/sessions/[sessionId]/stream`)
+  - `any` 타입 제거: `prisma as unknown as any` 대신 `prisma.character.findUnique` 직접 호출
 - L1~L6 프롬프트 조립 (`lib/ai/promptBuilder.ts`)
 - 메모리 4요소 로드/저장 (`lib/memory.ts`)
 - 키워드북: 대화 중 키워드 감지 시 컨텍스트 자동 삽입
@@ -522,10 +541,17 @@ npx tsc --noEmit     # 타입 오류 확인
 - coverImage 500자 제한 제거 (base64 지원)
 - 비밀번호 최소 6자 → 1자
 - SSE `ERR_INVALID_STATE` 크래시 수정 (closed 플래그 + AbortSignal 연동)
+- 채팅 스트리밍 `any` 제거 (`prisma as unknown as any` → `prisma.character.findUnique` 직접 호출)
 
 **SD 관련**
 - SD 모델 런타임 전환 (API 기반)
 - 커버 이미지 일괄 생성 스크립트 (`scripts/generate-covers.mjs`) — 151개 스토리 전체 적용
+
+**리팩터링**
+- `play-stream/route.ts` 590줄 → 180줄: `playParser.ts`·`playPromptBuilder.ts` 분리
+- `ImageGenModal.tsx` 468줄 → 280줄: `SliderField.tsx`·`SdStatusBadge.tsx`·`GeneratingAnimation.tsx` 분리
+- `tailwind.config.ts` `keyframes.scanline` + `animation.scanline` 추가 (스캔라인 애니메이션 Tailwind 클래스화)
+- `.gitignore`에 `prisma/schema_out.prisma`, `prisma/schema_temp.prisma` 추가
 
 ### 미구현 / 예정 🔲
 - 관리자 페이지 UI
@@ -538,4 +564,4 @@ npx tsc --noEmit     # 타입 오류 확인
 
 ---
 
-*SAGA 개발문서 v3.1 — 2026-05-20*
+*SAGA 개발문서 v3.2 — 2026-05-20*
