@@ -1202,8 +1202,8 @@ export default function StoryPlayPage() {
 
               {playMessages.map((msg, msgIdx) =>
                 msg.role === "USER" ? (
-                  <div key={msg.id} className="flex justify-end">
-                    <div className="bg-red/20 text-t1 rounded-2xl rounded-tr-sm px-4 py-3 max-w-[75%] text-sm leading-relaxed">
+                  <div key={msg.id} className="flex justify-start pl-2">
+                    <div className="bg-indigo-500/15 border border-indigo-500/25 text-t1 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[75%] text-sm leading-relaxed">
                       {msg.content.split("\n").map((line, i) => (<span key={i}>{i > 0 && <br />}{line}</span>))}
                     </div>
                   </div>
