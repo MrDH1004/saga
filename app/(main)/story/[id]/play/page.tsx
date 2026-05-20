@@ -313,6 +313,58 @@ function EndingModal({
   );
 }
 
+// 챕터 전환 제안 모달
+function ChapterEndModal({
+  hasNext,
+  isAiSignal,
+  onConfirm,
+  onCancel,
+}: {
+  hasNext: boolean;
+  isAiSignal: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+      <div className="bg-bg border border-bg3 rounded-2xl p-6 max-w-sm w-full mx-4 flex flex-col gap-4">
+        <div className="flex flex-col gap-2 text-center">
+          <div className="text-2xl">{isAiSignal ? "📖" : "⏱"}</div>
+          <p className="text-sm font-semibold text-t1">
+            {isAiSignal ? "챕터가 마무리되었습니다" : "챕터 진행 알림"}
+          </p>
+          <p className="text-xs text-t2 leading-relaxed">
+            {isAiSignal
+              ? "이야기의 흐름이 자연스럽게 마무리되었습니다."
+              : "현재 챕터에서 15턴을 진행했습니다."}
+            {hasNext
+              ? " 다음 화로 이동하시겠습니까?"
+              : " 마지막 챕터입니다."}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {hasNext && (
+            <button
+              type="button"
+              onClick={onConfirm}
+              className="flex-1 py-2 bg-red hover:bg-red/80 text-white text-sm font-medium rounded-xl transition-colors"
+            >
+              다음 화로 이동
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onCancel}
+            className={`${hasNext ? "" : "flex-1 "}py-2 px-4 bg-bg2 hover:bg-bg3 text-t1 text-sm rounded-xl transition-colors border border-bg3`}
+          >
+            계속 플레이
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // 플레이 가이드 패널 (접이식)
 function PlayGuidePanel({ guide }: { guide: string }) {
   const [open, setOpen] = useState(false);
@@ -381,6 +433,10 @@ export default function StoryPlayPage() {
 
   // ── 엔딩 모달 ──
   const [triggeredEnding, setTriggeredEnding] = useState<EndingDef | null>(null);
+
+  // ── 챕터 전환 모달 ──
+  const [showChapterEndModal, setShowChapterEndModal] = useState(false);
+  const [chapterEndIsAiSignal, setChapterEndIsAiSignal] = useState(false);
 
   // ── 프롤로그 표시 ──
   const [prologueRead, setPrologueRead] = useState(false);
@@ -767,6 +823,7 @@ export default function StoryPlayPage() {
         let updatedCustomStats: Record<string, number> = customStats;
         let endingId: string | undefined;
         let matchedMediaUrl: string | undefined;
+        let chapterEndFromAI = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -786,6 +843,7 @@ export default function StoryPlayPage() {
                 customStats?: Record<string, number>;
                 endingId?: string;
                 mediaUrl?: string;
+                chapterEnd?: boolean;
                 message?: string;
               };
               if (evt.type === "chunk" && evt.text) {
@@ -799,6 +857,7 @@ export default function StoryPlayPage() {
                 if (evt.customStats) updatedCustomStats = evt.customStats;
                 if (evt.endingId) endingId = evt.endingId;
                 if (evt.mediaUrl) matchedMediaUrl = evt.mediaUrl;
+                if (evt.chapterEnd) chapterEndFromAI = true;
               } else if (evt.type === "error") {
                 setPlayMessages((prev) => prev.filter((m) => m.id !== streamingId));
                 return;
@@ -862,6 +921,24 @@ export default function StoryPlayPage() {
         if (endingId) {
           const ending = endingDefs.find((e) => e.id === endingId);
           if (ending) setTriggeredEnding(ending);
+        }
+
+        // 챕터 전환 제안: AI 시그널 or 15턴 배수
+        if (!endingId) {
+          const currentIdx = chapters.findIndex((c) => c.id === chapter?.id);
+          const hasNextChapter = currentIdx >= 0 && currentIdx < chapters.length - 1;
+          if (chapterEndFromAI || newTurn % 15 === 0) {
+            setChapterEndIsAiSignal(chapterEndFromAI);
+            setShowChapterEndModal(true);
+            // 모달이 뜨면 자동재생 일시 중단
+            if (isAutoPlayingRef.current) {
+              isAutoPlayingRef.current = false;
+              setIsAutoPlaying(false);
+              setAutoPlayRemaining(0);
+            }
+            // 마지막 챕터면 모달 없이 조용히 무시
+            if (!hasNextChapter) setShowChapterEndModal(false);
+          }
         }
 
         saveProgress(chapterId ?? "");
@@ -1006,6 +1083,16 @@ export default function StoryPlayPage() {
       {/* 엔딩 모달 */}
       {triggeredEnding && (
         <EndingModal ending={triggeredEnding} onClose={() => setTriggeredEnding(null)} />
+      )}
+
+      {/* 챕터 전환 제안 모달 */}
+      {showChapterEndModal && (
+        <ChapterEndModal
+          hasNext={hasNext}
+          isAiSignal={chapterEndIsAiSignal}
+          onConfirm={() => { setShowChapterEndModal(false); navigateChapter("next"); }}
+          onCancel={() => setShowChapterEndModal(false)}
+        />
       )}
 
       {/* 커스텀 스탯 패널 (있으면 우선 표시) */}

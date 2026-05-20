@@ -52,6 +52,7 @@ export function parseAIResponseServer(raw: string): {
   storyContent: string;
   rawStatus: string;
   choices: string[];
+  chapterEnd: boolean;
 } {
   function extractSection(tag: string): string | null {
     const exactRe = new RegExp(`\\[${tag}\\]([\\s\\S]*?)\\[\\/${tag}\\]`);
@@ -83,7 +84,9 @@ export function parseAIResponseServer(raw: string): {
     });
   }
 
-  return { storyContent, rawStatus, choices };
+  const chapterEnd = raw.includes("[CHAPTER_END]");
+
+  return { storyContent, rawStatus, choices, chapterEnd };
 }
 
 // ─── 커스텀 스탯 업데이트 파서 ───────────────────────────────────────────────
