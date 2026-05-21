@@ -94,12 +94,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
   callbacks: {
     // JWT 토큰 생성/갱신 시 호출
-    jwt({ token, user }) {
+    jwt({ token, user, trigger, session }) {
+      // updateSession() 호출 시 — name/image 반영
+      if (trigger === "update" && session) {
+        const s = session as { name?: string; image?: string | null };
+        if (s.name !== undefined) token.name = s.name;
+        if (s.image !== undefined) token.picture = s.image;
+      }
       // 최초 로그인 시 user 객체 존재 → 토큰에 id, role 저장
       if (user) {
-        // NextAuth User 타입에는 id가 있지만 JWT 확장 타입과 맞추기 위해 명시
         token.id = user.id ?? "";
-        // user는 authorize에서 반환한 객체 — role 필드가 있음
         const userWithRole = user as { role?: "USER" | "ADMIN"; image?: string };
         token.role = userWithRole.role ?? "USER";
         token.picture = userWithRole.image ?? token.picture ?? null;
@@ -109,9 +113,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
     // 세션 조회 시 호출
     session({ session, token }) {
-      const typedToken = token as { id: string; role: "USER" | "ADMIN"; picture?: string | null };
+      const typedToken = token as { id: string; role: "USER" | "ADMIN"; name?: string; picture?: string | null };
       session.user.id = typedToken.id;
       session.user.role = typedToken.role;
+      if (typedToken.name !== undefined) {
+        session.user.name = typedToken.name;
+      }
       if (typedToken.picture !== undefined) {
         session.user.image = typedToken.picture ?? null;
       }
