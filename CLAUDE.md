@@ -67,9 +67,24 @@
   - 한국어→영어 번역(Claude) + SD txt2img + DB 저장 통합
 - SD 서버 상태 확인 (`app/api/sd/health/route.ts`)
 
+### Phase 6 — 유저 프로필 시스템
+- `User` 모델에 `bio`, `profileImage`, `isActive` 필드 활용
+- 프로필 조회/수정 API (`app/api/users/me/profile/route.ts`) — 닉네임·자기소개·이미지
+- 비밀번호 변경 API (`app/api/users/me/password/route.ts`)
+- 회원 탈퇴 API (`app/api/users/me/route.ts`) — soft delete (isActive=false, 닉네임 익명화)
+- 프로필 모달 컴포넌트 (`components/ui/UserProfileModals.tsx`) — NicknameModal / PasswordModal / ProfileEditModal / DeleteAccountModal
+- 내 작품 페이지 상단 프로필 섹션 추가 (`app/(main)/my/page.tsx`)
+
+### Phase 7 — 탐색·관리 페이지
+- 스토리 탐색 페이지 (`app/(main)/stories/page.tsx`) — 장르·상태·키워드 필터 + 정렬 + 페이지네이션
+- 내 북마크 페이지 (`app/(main)/my/bookmarks/page.tsx`)
+- 관리자 대시보드 (`app/(main)/admin/page.tsx`) — 총 유저/스토리/캐릭터/채팅 통계
+
 ### UI 개선
 - 선택지를 채팅 로그 하단 인라인으로 이동 (플레이 화면 공간 효율화)
 - 헤더 리팩터 (`components/layout/Header.tsx`)
+- 모바일 반응형 레이아웃 P0 (`app/layout.tsx`, `components/layout/MainLayoutClient.tsx`)
+- 유저 메시지 왼쪽 정렬 + 인디고 배경 스타일
 
 ### 이후 버그 수정 및 개선
 - **ImageGenModal 전면 재설계** (`components/ui/ImageGenModal.tsx`)
@@ -82,9 +97,11 @@
   - 스토리 설정 탭에 프롬프트 템플릿·세계관 정보·전개 예시 추가
   - FormState에 `promptTemplate`, `storyInfo`, `exampleDialogs`, `prologue`, `startContext`, `playGuide` 추가
   - handleSubmit에서 신규 필드 API 전송
+- **프롤로그 0화 뷰** (`app/(main)/story/[id]/play/page.tsx`) — 챕터 0 전용 렌더링
+- **챕터 자동 전환 제안** — AI 시그널 감지 + 15턴 기반 자동 전환 제안
+- **커버 이미지 팁 개선** (`app/(main)/my/stories/[id]/edit/page.tsx`, `new/page.tsx`)
 - **React Rules of Hooks 위반 수정** (`app/(main)/my/stories/new/page.tsx`)
-  - `if (status === "unauthenticated") return null` 이전에 모든 hook 선언하도록 재구성
-  - 인증 리다이렉트를 `useEffect`로 이동 → Fast Refresh 런타임 에러(탭 7→3→7 깜빡임) 해결
+  - 인증 리다이렉트를 `useEffect`로 이동 → Fast Refresh 런타임 에러 해결
 - **회원가입 비밀번호 최소 길이 제거** (`app/api/auth/register/route.ts`) — 6자 → 1자
 - **coverImage 500자 길이 제한 제거** (`lib/validators/story.ts`) — base64 data URL 지원
 
@@ -96,12 +113,16 @@ lib/ai/claude.ts             streamClaude / askClaude
 lib/ai/promptBuilder.ts      L1~L6 프롬프트 조립
 lib/ai/imageGen.ts           한국어→영어 번역 + SD txt2img + DB 저장 통합
 lib/ai/sdwebui.ts            SD WebUI HTTP 클라이언트
+lib/ai/factionPresets.ts     세력/소속 프리셋 AI 자동 생성
 lib/memory.ts                메모리 4요소 로드/저장
 lib/sdStorage.ts             base64 PNG → public/media/{storyId}/ 파일 저장
 lib/play-prefetch-cache.ts   플레이 프리페치 인메모리 캐시
 lib/serializers/story.ts     스토리 직렬화
 lib/validators/story.ts      스토리 입력 검증
-prisma/schema.prisma         DB 스키마 (Phase 1~5 반영)
+lib/constants/sdxl-genres.ts SDXL 장르별 프롬프트 상수
+prisma/schema.prisma         DB 스키마 (Phase 1~7 반영)
+prisma/seed-fullformat.ts    풀포맷 시드 (무협·판타지 샘플 스토리)
+prisma/seed-cover-images.ts  SD WebUI 기반 커버 이미지 배치 생성
 ```
 
 ## API Route 목록
@@ -157,6 +178,10 @@ GET    /api/admin/stats                        관리자 통계
 GET    /api/users/me/stories                   내 스토리 목록
 GET    /api/users/me/characters                내 캐릭터 목록
 GET    /api/users/me/bookmarks                 내 북마크 목록
+GET    /api/users/me/profile                   내 프로필 조회
+PATCH  /api/users/me/profile                   프로필 수정 (닉네임·자기소개·이미지)
+PATCH  /api/users/me/password                  비밀번호 변경
+DELETE /api/users/me                           회원 탈퇴 (soft delete)
 ```
 
 ## DB 스키마 모델 목록
@@ -179,6 +204,8 @@ GET    /api/users/me/bookmarks                 내 북마크 목록
 | StoryEnding | 엔딩 정의 (Phase 3) |
 | EndingCondition | 엔딩 조건 (Phase 3) |
 | StoryMedia | 상황 이미지 미디어 (Phase 5) |
+
+> `User` 모델: `bio`, `profileImage`, `isActive` 필드 활용 (Phase 6)
 
 ## 코드 규칙 (항상 적용)
 - 언어: TypeScript 엄격 모드 (`strict: true`)
