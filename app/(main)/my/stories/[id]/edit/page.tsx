@@ -1252,6 +1252,10 @@ export default function StoryEditPage() {
                     className="bg-bg2 border border-bg3 focus:border-red/50 rounded-lg px-3 py-2 text-xs text-t1 placeholder:text-t2 outline-none transition-colors" />
                 </div>
               </div>
+              <p className="text-xs text-t2 flex items-center gap-1.5 mt-1">
+                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <span><strong className="text-t1">스토리 설정</strong> 탭에서 세계관·장르를 먼저 입력하면 AI 커버 이미지 품질이 높아집니다.</span>
+              </p>
             </div>
 
             {/* 제목 */}
