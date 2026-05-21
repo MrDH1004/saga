@@ -784,6 +784,7 @@ export default function StoryPlayPage() {
             model: selectedModel,
             prefetchId: prefetchId ?? undefined,
             prefetchedChoice: prefetchId ? trimmed : undefined,
+            playSessionId: playSessionId ?? undefined,
           }),
         });
 

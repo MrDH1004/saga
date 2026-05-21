@@ -23,11 +23,12 @@ export type ClaudeStreamOptions = {
   signal?: AbortSignal;
 };
 
-/** stream-json 출력에서 assistant 텍스트 청크 라인 */
+/** stream-json 출력에서 assistant 메시지 라인 (실제 포맷) */
 type StreamJsonAssistantLine = {
   type: "assistant";
-  subtype: "text";
-  text: string;
+  message: {
+    content: Array<{ type: string; text?: string }>;
+  };
 };
 
 /** stream-json 출력에서 결과 라인 */
@@ -131,7 +132,7 @@ export async function createClaudeSession(options: {
       `\n\n[이전 대화 줄거리]\n${previousSummary.trim()}\n위 내용을 바탕으로 대화를 이어나가세요.`;
   }
 
-  const args: string[] = ["--output-format", "stream-json"];
+  const args: string[] = ["--output-format", "stream-json", "--verbose"];
 
   if (fullSystemPrompt.trim().length > 0) {
     args.push("--system-prompt", fullSystemPrompt);
@@ -189,6 +190,7 @@ export async function resumeClaudeSession(options: {
   const args: string[] = [
     "--output-format",
     "stream-json",
+    "--verbose",
     "--resume",
     claudeSessionId,
     "-p",
@@ -295,13 +297,15 @@ function _runStreamJson(params: {
         const parsed = parseStreamJsonLine(line);
         if (!parsed) continue;
 
-        if (
-          parsed.type === "assistant" &&
-          (parsed as StreamJsonAssistantLine).subtype === "text"
-        ) {
-          const chunk = (parsed as StreamJsonAssistantLine).text;
-          fullText += chunk;
-          onChunk(chunk);
+        if (parsed.type === "assistant") {
+          const assistantLine = parsed as StreamJsonAssistantLine;
+          const content = assistantLine.message?.content ?? [];
+          for (const block of content) {
+            if (block.type === "text" && block.text) {
+              fullText += block.text;
+              onChunk(block.text);
+            }
+          }
         } else if (parsed.type === "result") {
           const resultLine = parsed as StreamJsonResultLine;
           sessionId = resultLine.session_id ?? "";
