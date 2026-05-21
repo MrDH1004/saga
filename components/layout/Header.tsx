@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useSession, signOut } from "next-auth/react";
 
@@ -89,8 +90,12 @@ export function Header({ onMenuClick }: HeaderProps) {
                 aria-haspopup="true"
                 aria-expanded={dropdownOpen}
               >
-                <span className="w-6 h-6 rounded-full bg-red/20 text-red flex items-center justify-center text-xs font-bold shrink-0 select-none">
-                  {(session.user.name ?? "U")[0]?.toUpperCase()}
+                <span className="w-6 h-6 rounded-full bg-red/20 text-red flex items-center justify-center text-xs font-bold shrink-0 select-none overflow-hidden">
+                  {session.user.image ? (
+                    <Image src={session.user.image} alt="프로필" width={24} height={24} className="object-cover w-full h-full rounded-full" unoptimized />
+                  ) : (
+                    (session.user.name ?? "U")[0]?.toUpperCase()
+                  )}
                 </span>
                 <span className="hidden sm:block max-w-[80px] truncate">
                   {session.user.name ?? "사용자"}

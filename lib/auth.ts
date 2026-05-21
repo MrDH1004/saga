@@ -47,6 +47,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           nickname: string;
           role: string;
           isActive: boolean;
+          profileImage: string | null;
         } | null;
 
         try {
@@ -59,6 +60,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
               nickname: true,
               role: true,
               isActive: true,
+              profileImage: true,
             },
           });
         } catch {
@@ -83,6 +85,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         return {
           id: dbUser.id,
           name: dbUser.nickname,
+          image: dbUser.profileImage ?? undefined,
           role: toRole(dbUser.role),
         };
       },
@@ -97,19 +100,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         // NextAuth User 타입에는 id가 있지만 JWT 확장 타입과 맞추기 위해 명시
         token.id = user.id ?? "";
         // user는 authorize에서 반환한 객체 — role 필드가 있음
-        const userWithRole = user as { role?: "USER" | "ADMIN" };
+        const userWithRole = user as { role?: "USER" | "ADMIN"; image?: string };
         token.role = userWithRole.role ?? "USER";
+        token.picture = userWithRole.image ?? token.picture ?? null;
       }
       return token;
     },
 
     // 세션 조회 시 호출
     session({ session, token }) {
-      // token은 JWT 확장 타입이지만 NextAuth v5 beta에서는
-      // 콜백 내부에서 unknown으로 추론될 수 있으므로 명시적 캐스팅
-      const typedToken = token as { id: string; role: "USER" | "ADMIN" };
+      const typedToken = token as { id: string; role: "USER" | "ADMIN"; picture?: string | null };
       session.user.id = typedToken.id;
       session.user.role = typedToken.role;
+      if (typedToken.picture !== undefined) {
+        session.user.image = typedToken.picture ?? null;
+      }
       return session;
     },
   },

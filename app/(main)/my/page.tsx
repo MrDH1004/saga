@@ -220,8 +220,9 @@ export default function MyPage() {
           currentBio={profile.bio ?? ""}
           currentImage={profile.profileImage}
           onClose={() => setActiveModal(null)}
-          onSuccess={async () => {
+          onSuccess={async (data) => {
             await mutateProfile();
+            await updateSession({ image: data.profileImage });
             setActiveModal(null);
           }}
         />
