@@ -65,6 +65,9 @@ model Story {
   startContext   String? // AI용 시작 상황 (1000자)
   playGuide      String? // 유저 전용 가이드 (500자, AI 불전달)
 
+  // 세력 프리셋 — AI 자동 생성 (JSON: {factionTypes:string[], factions:{[type]:string[]}, backgrounds:string[]})
+  factionPresets String @default("{}")
+
   // Phase 4 — 등록/공개 시스템
   tagline            String?               // 한 줄 소개 (30자)
   hashtags           String  @default("[]")  // JSON string[]

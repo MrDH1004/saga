@@ -44,6 +44,7 @@ function makeRawStory(
     isAdult: false,
     target: null,
     conversationFormat: null,
+    factionPresets: "{}",
     author: {
       id: "author-id-001",
       nickname: "작가닉네임",
@@ -90,6 +91,7 @@ function makeRawStoryDetail(
     isAdult: false,
     target: null,
     conversationFormat: null,
+    factionPresets: "{}",
     author: {
       id: "author-id-001",
       nickname: "작가닉네임",

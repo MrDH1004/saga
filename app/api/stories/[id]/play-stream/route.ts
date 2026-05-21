@@ -250,6 +250,61 @@ function checkEndingConditions(
 }
 
 // ─────────────────────────────────────────────
+// 장르별 STATUS 레이블
+// ─────────────────────────────────────────────
+type StatusLabels = {
+  levelKey: string;
+  powerKey: string;
+  fameKey: string;
+  skill1Key: string;
+  skill2Key: string;
+  skill3Key: string;
+  stageKey: string;
+  updateKeys: string;
+};
+
+function getStatusLabels(genreStr: string): StatusLabels {
+  const isHunter = /헌터|각성|아포칼립스|좀비|능력자/.test(genreStr);
+  const isWesternFantasy = /이세계|게임 판타지|드래곤|회귀 판타지|로맨스판타지|로판/.test(genreStr);
+
+  if (isHunter) {
+    return {
+      levelKey: "헌터등급",
+      powerKey: "전투력",
+      fameKey: "랭킹",
+      skill1Key: "힘(STR)",
+      skill2Key: "지능(INT)",
+      skill3Key: "민첩(AGI)",
+      stageKey: "현재임무",
+      updateKeys: "이름, 성별, 나이, 별호, 헌터등급, 전투력, 랭킹, 세력(길드), 직책, 힘(STR), 지능(INT), 민첩(AGI), 소지품추가, 소지품제거, 의연추가, 현재임무, 위치, 특징추가",
+    };
+  }
+  if (isWesternFantasy) {
+    return {
+      levelKey: "레벨",
+      powerKey: "마나",
+      fameKey: "명성",
+      skill1Key: "검술",
+      skill2Key: "마법",
+      skill3Key: "민첩",
+      stageKey: "현재퀘스트",
+      updateKeys: "이름, 성별, 나이, 별호, 레벨, 마나, 명성, 세력(왕국/진영), 직책, 검술, 마법, 민첩, 소지품추가, 소지품제거, 의연추가, 현재퀘스트, 위치, 특징추가",
+    };
+  }
+  // 기본값: 무협
+  return {
+    levelKey: "경지",
+    powerKey: "내공",
+    fameKey: "명성",
+    skill1Key: "권법",
+    skill2Key: "심법",
+    skill3Key: "경공",
+    stageKey: "입무",
+    updateKeys: "이름, 성별, 나이, 별호, 경지, 내공, 명성, 세력, 직책, 권법, 심법, 경공, 소지품추가, 소지품제거, 의연추가, 입무, 위치, 특징추가",
+  };
+}
+
+// ─────────────────────────────────────────────
 // 핸들러
 // ─────────────────────────────────────────────
 
@@ -368,22 +423,6 @@ export const POST = withDynamicHandler(async (req: NextRequest, context) => {
 `
     : "";
 
-  const statusBlock = status
-    ? `
-[현재 STATUS]
-이름: ${status.name} / 성별: ${status.gender} / 나이: ${status.age}세
-별호: ${status.nickname}
-경지: ${status.level}
-내공: ${status.internalPower} / 명성: ${status.fame}
-세력: ${status.faction} / 직책: ${status.position}
-권법: ${status.skills.fist} / 심법: ${status.skills.mind} / 경공: ${status.skills.lightness}
-소지품: ${status.inventory.join(", ") || "없음"}
-의연: ${status.relationships.join(", ") || "없음"}
-입무: ${status.stage} / 위치: ${status.location}
-특징: ${status.traits.join(", ") || "없음"}
-`
-    : "";
-
   // 커스텀 스탯 현재 값 구성
   const currentCustomStats: Record<string, number> = status?.customStats ?? {};
   const statDefs = story.statDefs as unknown as StatDef[];
@@ -472,6 +511,25 @@ ${statDefs[0]?.name ?? "스탯"}: +5
     return story.genre;
   })();
 
+  // 장르별 STATUS 레이블 결정
+  const statusLabels = getStatusLabels(genreStr);
+
+  const statusBlock = status
+    ? `
+[현재 STATUS]
+이름: ${status.name} / 성별: ${status.gender} / 나이: ${status.age}세
+별호: ${status.nickname}
+${statusLabels.levelKey}: ${status.level}
+${statusLabels.powerKey}: ${status.internalPower} / ${statusLabels.fameKey}: ${status.fame}
+세력: ${status.faction} / 직책: ${status.position}
+${statusLabels.skill1Key}: ${status.skills.fist} / ${statusLabels.skill2Key}: ${status.skills.mind} / ${statusLabels.skill3Key}: ${status.skills.lightness}
+소지품: ${status.inventory.join(", ") || "없음"}
+인연: ${status.relationships.join(", ") || "없음"}
+${statusLabels.stageKey}: ${status.stage} / 위치: ${status.location}
+특징: ${status.traits.join(", ") || "없음"}
+`
+    : "";
+
   const systemPrompt = `당신은 인터랙티브 소설 게임 마스터입니다.
 스토리: ${story.title}
 장르: ${genreStr}
@@ -502,8 +560,7 @@ ${startContextBlock}
 [STATUS_UPDATE]
 변경된 STATUS 항목만 아래 형식으로 작성. 변경 없으면 열고 닫되 내용 없이 출력.
 숫자 증감: +5 또는 -3 형식. 절대값 설정: 숫자 그대로.
-사용 가능 키: 이름, 성별, 나이, 별호, 경지, 내공, 명성, 세력, 직책, 권법, 심법, 경공,
-소지품추가, 소지품제거, 의연추가, 입무, 위치, 특징추가
+사용 가능 키: ${statusLabels.updateKeys}
 [/STATUS_UPDATE]
 ${customStatOutputFormat}
 ${sceneTagFormat}

@@ -14,6 +14,7 @@ import {
   StoryWithCountAndAuthor,
   StoryWithFullRelations,
 } from "@/lib/serializers/story";
+import { generateAndSaveFactionPresets } from "@/lib/ai/factionPresets";
 
 // ─────────────────────────────────────────────
 // 허용 상수 (GET 필터 파라미터 검증용)
@@ -129,21 +130,59 @@ export const POST = withHandler(async (req: NextRequest) => {
   // 유효성 검증 (실패 시 400 throw)
   const input = validateStoryCreate(body);
 
+  // 확장 필드 (Phase 1·4) — validator 밖에서 직접 추출
+  const rawBody = body as Record<string, unknown>;
+  const prologue   = typeof rawBody.prologue      === "string" ? rawBody.prologue.trim()      : undefined;
+  const storyInfo  = typeof rawBody.storyInfo     === "string" ? rawBody.storyInfo.trim()      : undefined;
+  const startCtx   = typeof rawBody.startContext  === "string" ? rawBody.startContext.trim()   : undefined;
+  const playGuide  = typeof rawBody.playGuide     === "string" ? rawBody.playGuide.trim()      : undefined;
+  const tagline    = typeof rawBody.tagline       === "string" ? rawBody.tagline.trim()        : undefined;
+  const promptTpl  = typeof rawBody.promptTemplate === "string" ? rawBody.promptTemplate        : undefined;
+  const exDialogs  = Array.isArray(rawBody.exampleDialogs) ? rawBody.exampleDialogs : undefined;
+  const hashtags   = Array.isArray(rawBody.hashtags) ? rawBody.hashtags as string[] : undefined;
+
   // genre/tags → JSON 문자열로 저장
   try {
-    const created = await prisma.story.create({
-      data: {
-        title: input.title,
-        description: input.description,
-        genre: JSON.stringify(input.genre),
-        tags: JSON.stringify(input.tags),
-        status: input.status,
-        visibility: input.visibility,
-        coverImage: input.coverImage,
-        authorId: user.id,
-      },
-      include: storyDetailInclude,
+    const created = await prisma.$transaction(async (tx) => {
+      const story = await tx.story.create({
+        data: {
+          title: input.title,
+          description: input.description,
+          genre: JSON.stringify(input.genre),
+          tags: JSON.stringify(input.tags),
+          status: input.status,
+          visibility: input.visibility,
+          coverImage: input.coverImage,
+          authorId: user.id,
+          // 확장 필드
+          ...(prologue      !== undefined && { prologue }),
+          ...(storyInfo     !== undefined && { storyInfo }),
+          ...(startCtx      !== undefined && { startContext: startCtx }),
+          ...(playGuide     !== undefined && { playGuide }),
+          ...(tagline       !== undefined && { tagline }),
+          ...(promptTpl     !== undefined && { promptTemplate: promptTpl }),
+          ...(exDialogs     !== undefined && { exampleDialogs: JSON.stringify(exDialogs) }),
+          ...(hashtags      !== undefined && { hashtags: JSON.stringify(hashtags) }),
+        },
+        include: storyDetailInclude,
+      });
+
+      // 1화 자동 생성 — prologue가 있으면 내용으로, 없으면 빈 시작 텍스트
+      await tx.chapter.create({
+        data: {
+          storyId: story.id,
+          title: "1화: 시작",
+          content: prologue ?? `${input.title}의 이야기가 시작됩니다.`,
+          orderIndex: 0,
+          isPublished: true,
+        },
+      });
+
+      return story;
     });
+
+    // 세력 프리셋 AI 생성 — 백그라운드 실행 (response 블로킹 없음)
+    generateAndSaveFactionPresets(created.id).catch(() => {/* 실패 무시 */});
 
     return NextResponse.json(
       serializeStoryDetail(created as StoryWithFullRelations),
