@@ -33,9 +33,9 @@
 - DB: SQLite (Prisma) → 추후 PostgreSQL
 - Auth: NextAuth.js v5, Credentials (ID/PW), RBAC
 - AI: Claude CLI child_process.spawn (기존 로그인 세션)
-- 이미지 생성: Stable Diffusion WebUI Forge(:7860) — `npm run dev` 시 자동 실행(run_forge.bat)
+- 이미지 생성: Stable Diffusion WebUI Forge(:7860) — 수동 실행(`run_forge.bat`), 링크: http://127.0.0.1:7860
 
-## 구현 완료 기능 (Phase 1~5)
+## 구현 완료 기능 (Phase 1~8)
 
 ### Phase 1 — 스토리 설정 고도화
 - `Story` 모델에 `promptTemplate`, `storyInfo`, `exampleDialogs`, `prologue`, `startContext`, `playGuide` 추가
@@ -80,6 +80,17 @@
 - 내 북마크 페이지 (`app/(main)/my/bookmarks/page.tsx`)
 - 관리자 대시보드 (`app/(main)/admin/page.tsx`) — 총 유저/스토리/캐릭터/채팅 통계
 
+### Phase 8 — Claude CLI 세션 최적화 + 대화 줄거리 시스템
+- `ChatSession`, `PlaySession` 모델에 `claudeSessionId` 추가
+- `ConversationSummary` 모델 신규 — 세션별 줄거리 저장
+- `lib/ai/claude.ts` 재작성
+  - `createClaudeSession`: `--output-format stream-json --verbose` 진짜 토큰 스트리밍
+  - `resumeClaudeSession`: `--resume <id>` 로 이력 재전송 없이 세션 재개
+  - 세션 만료 시 줄거리 포함 자동 폴백
+- `lib/ai/summarize.ts` 신규 — 20턴마다 자동 줄거리 저장 (`checkAndSummarize`)
+- 채팅·플레이 스트림 라우트 resume 로직 적용
+- SD Forge 자동 실행 제거 → 링크 표기만 유지
+
 ### UI 개선
 - 선택지를 채팅 로그 하단 인라인으로 이동 (플레이 화면 공간 효율화)
 - 헤더 리팩터 (`components/layout/Header.tsx`)
@@ -109,7 +120,8 @@
 ```
 lib/auth.ts                  NextAuth 설정
 lib/rbac.ts                  requireAuth / requireAdmin / requireOwnerOrAdmin
-lib/ai/claude.ts             streamClaude / askClaude
+lib/ai/claude.ts             createClaudeSession / resumeClaudeSession / askClaude
+lib/ai/summarize.ts          대화 줄거리 생성·저장 (checkAndSummarize)
 lib/ai/promptBuilder.ts      L1~L6 프롬프트 조립
 lib/ai/imageGen.ts           한국어→영어 번역 + SD txt2img + DB 저장 통합
 lib/ai/sdwebui.ts            SD WebUI HTTP 클라이언트
@@ -206,9 +218,10 @@ DELETE /api/users/me                           회원 탈퇴 (soft delete)
 | StoryEnding | 엔딩 정의 (Phase 3) |
 | EndingCondition | 엔딩 조건 (Phase 3) |
 | StoryMedia | 상황 이미지 미디어 (Phase 5) |
-| ConversationSummary | 대화 줄거리 (Phase 6) |
+| ConversationSummary | 대화 줄거리 — 세션별 요약, 신규 세션 시작 시 컨텍스트 전달 (Phase 8) |
 
 > `User` 모델: `bio`, `profileImage`, `isActive` 필드 활용 (Phase 6)
+> `ChatSession`, `PlaySession` 모델: `claudeSessionId` 필드 추가 (Phase 8)
 
 ## 코드 규칙 (항상 적용)
 - 언어: TypeScript 엄격 모드 (`strict: true`)
@@ -227,7 +240,8 @@ DELETE /api/users/me                           회원 탈퇴 (soft delete)
 
 ## 개발 서버 실행
 ```bash
-npm run dev          # Next.js(:3000) + Socket(:3001) + SD Forge(:7860) 동시 실행
+npm run dev          # Next.js(:3000) + Socket(:3001) 동시 실행
+run_forge.bat        # SD Forge(:7860) 수동 실행 (별도 창)
 npx prisma studio    # DB GUI(:5555)
 npx vitest           # 테스트 감시 모드
 ```
