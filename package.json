@@ -6,7 +6,7 @@
     "dev": "concurrently --kill-others-on-fail=false \"npm run dev:next\" \"npm run dev:socket\" \"npm run dev:sd\"",
     "dev:next": "next dev",
     "dev:socket": "tsx watch socket-server/index.ts",
-    "dev:sd": "cmd /c \"%cd%\\run_forge.bat\"",
+    "dev:sd": "cmd /c echo 스테이블 디퓨전 로컬웹: http://127.0.0.1:7860",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",

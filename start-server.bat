@@ -12,6 +12,7 @@ timeout /t 2 > nul
 echo [SAGA] Starting server...
 echo  - Next.js  : http://localhost:3000
 echo  - Socket   : http://localhost:3001
+echo  - 스테이블 디퓨전 로컬웹 : http://127.0.0.1:7860
 echo.
 echo Press Ctrl+C or close this window to stop.
 echo.
