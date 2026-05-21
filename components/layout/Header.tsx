@@ -148,12 +148,16 @@ export function Header({ onMenuClick }: HeaderProps) {
       </header>
 
       {/* ── 모바일 하단 탭바 ── */}
-      <nav className="fixed bottom-0 left-0 right-0 z-[60] h-16 bg-bg2 border-t border-bg3 flex items-stretch md:hidden">
+      {/* pb: iOS 홈 인디케이터(~34px) 위로 아이콘이 올라오도록 safe area 패딩 적용 */}
+      <nav
+        className="fixed bottom-0 left-0 right-0 z-[60] bg-bg2 border-t border-bg3 flex items-stretch md:hidden"
+        style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+      >
         {/* 스토리 */}
         <Link
           href="/"
           className={[
-            "flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors",
+            "flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors h-16",
             isActive("/") ? "text-red" : "text-t2",
           ].join(" ")}
         >
@@ -168,7 +172,7 @@ export function Header({ onMenuClick }: HeaderProps) {
         <Link
           href="/characters"
           className={[
-            "flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors",
+            "flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors h-16",
             isActive("/characters") ? "text-red" : "text-t2",
           ].join(" ")}
         >
@@ -183,7 +187,7 @@ export function Header({ onMenuClick }: HeaderProps) {
         <Link
           href="/my"
           className={[
-            "flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors",
+            "flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors h-16",
             isActive("/my") ? "text-red" : "text-t2",
           ].join(" ")}
         >

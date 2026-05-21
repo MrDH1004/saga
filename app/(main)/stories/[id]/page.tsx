@@ -78,7 +78,7 @@ function formatCount(n: number): string {
 function StoryDetailSkeleton() {
   return (
     <div className="animate-pulse">
-      <div className="w-full bg-bg2" style={{ height: "280px" }} />
+      <div className="w-full bg-bg2 aspect-[2/1] sm:aspect-auto sm:h-[280px]" />
       <div className="p-6 flex flex-col gap-4">
         <div className="h-6 bg-bg2 rounded w-2/3" />
         <div className="h-4 bg-bg2 rounded w-1/3" />
@@ -267,8 +267,8 @@ export default function StoryDetailPage({
 
   return (
     <div className="min-h-screen">
-      {/* 커버 이미지 (전체 너비, 280px 높이) */}
-      <div className="relative w-full" style={{ height: "280px" }}>
+      {/* 커버 이미지 — 모바일: 2:1 비율, sm+: 280px 고정 */}
+      <div className="relative w-full aspect-[2/1] sm:aspect-auto sm:h-[280px]">
         {story.coverImage ? (
           <Image
             src={story.coverImage}
