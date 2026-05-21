@@ -5,6 +5,12 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useSession, signOut } from "next-auth/react";
+import useSWR from "swr";
+import {
+  NicknameModal,
+  PasswordModal,
+  ProfileEditModal,
+} from "@/components/ui/UserProfileModals";
 
 /** 내비게이션 탭 정의 */
 const NAV_TABS = [
@@ -17,11 +23,21 @@ type HeaderProps = {
   onMenuClick?: () => void;
 };
 
+type ModalType = "nickname" | "password" | "profile" | null;
+
+const fetcher = (url: string) => fetch(url).then((r) => r.json());
+
 export function Header({ onMenuClick }: HeaderProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { data: session, status } = useSession();
+  const { data: session, status, update: updateSession } = useSession();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [activeModal, setActiveModal] = useState<ModalType>(null);
+
+  const { data: profileData, mutate: mutateProfile } = useSWR<{
+    user: { id: string; nickname: string; bio: string | null; profileImage: string | null };
+  }>(status === "authenticated" ? "/api/users/me/profile" : null, fetcher);
+  const profile = profileData?.user;
 
   function isActive(href: string) {
     if (href === "/") return pathname === "/";
@@ -33,6 +49,11 @@ export function Header({ onMenuClick }: HeaderProps) {
     await signOut({ redirect: false });
     router.push("/");
     router.refresh();
+  }
+
+  function openModal(modal: ModalType) {
+    setDropdownOpen(false);
+    setActiveModal(modal);
   }
 
   return (
@@ -127,14 +148,30 @@ export function Header({ onMenuClick }: HeaderProps) {
                   />
                   <div
                     role="menu"
-                    className="absolute right-0 top-full mt-1 w-40 bg-bg2 border border-bg3 rounded-xl shadow-lg z-50 py-1 overflow-hidden"
+                    className="absolute right-0 top-full mt-1 w-44 bg-bg2 border border-bg3 rounded-xl shadow-lg z-50 py-1 overflow-hidden"
                   >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={handleSignOut}
-                      className="w-full text-left flex items-center gap-2 px-4 py-2.5 text-sm text-red hover:bg-bg3 transition-colors"
-                    >
+                    {/* 닉네임 표시 */}
+                    <div className="px-4 py-2 border-b border-bg3">
+                      <p className="text-xs text-t2 truncate">{session.user.name ?? "사용자"}</p>
+                    </div>
+
+                    <button type="button" role="menuitem" onClick={() => openModal("profile")}
+                      className="w-full text-left flex items-center gap-2 px-4 py-2.5 text-sm text-t1 hover:bg-bg3 transition-colors">
+                      프로필 편집
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => openModal("nickname")}
+                      className="w-full text-left flex items-center gap-2 px-4 py-2.5 text-sm text-t1 hover:bg-bg3 transition-colors">
+                      닉네임 변경
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => openModal("password")}
+                      className="w-full text-left flex items-center gap-2 px-4 py-2.5 text-sm text-t1 hover:bg-bg3 transition-colors">
+                      비밀번호 변경
+                    </button>
+
+                    <hr className="border-bg3 mx-2 my-1" />
+
+                    <button type="button" role="menuitem" onClick={handleSignOut}
+                      className="w-full text-left flex items-center gap-2 px-4 py-2.5 text-sm text-red hover:bg-bg3 transition-colors">
                       로그아웃
                     </button>
                   </div>
@@ -152,20 +189,45 @@ export function Header({ onMenuClick }: HeaderProps) {
         </div>
       </header>
 
+      {/* ── 모달 ── */}
+      {activeModal === "profile" && profile && (
+        <ProfileEditModal
+          currentBio={profile.bio ?? ""}
+          currentImage={profile.profileImage}
+          onClose={() => setActiveModal(null)}
+          onSuccess={async (data) => {
+            await mutateProfile();
+            await updateSession({ image: data.profileImage });
+            setActiveModal(null);
+          }}
+        />
+      )}
+      {activeModal === "nickname" && profile && (
+        <NicknameModal
+          currentNickname={profile.nickname}
+          onClose={() => setActiveModal(null)}
+          onSuccess={async (newNickname) => {
+            await mutateProfile();
+            await updateSession({ name: newNickname });
+            setActiveModal(null);
+          }}
+        />
+      )}
+      {activeModal === "password" && (
+        <PasswordModal
+          onClose={() => setActiveModal(null)}
+          onSuccess={() => setActiveModal(null)}
+        />
+      )}
+
       {/* ── 모바일 하단 탭바 ── */}
-      {/* pb: iOS 홈 인디케이터(~34px) 위로 아이콘이 올라오도록 safe area 패딩 적용 */}
       <nav
         className="fixed bottom-0 left-0 right-0 z-[60] bg-bg2 border-t border-bg3 flex items-stretch md:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
       >
         {/* 스토리 */}
-        <Link
-          href="/"
-          className={[
-            "flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors h-16",
-            isActive("/") ? "text-red" : "text-t2",
-          ].join(" ")}
-        >
+        <Link href="/"
+          className={["flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors h-16", isActive("/") ? "text-red" : "text-t2"].join(" ")}>
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
             <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
@@ -174,13 +236,8 @@ export function Header({ onMenuClick }: HeaderProps) {
         </Link>
 
         {/* 캐릭터 */}
-        <Link
-          href="/characters"
-          className={[
-            "flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors h-16",
-            isActive("/characters") ? "text-red" : "text-t2",
-          ].join(" ")}
-        >
+        <Link href="/characters"
+          className={["flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors h-16", isActive("/characters") ? "text-red" : "text-t2"].join(" ")}>
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
             <circle cx="12" cy="7" r="4" />
@@ -189,13 +246,8 @@ export function Header({ onMenuClick }: HeaderProps) {
         </Link>
 
         {/* 나의 작품 */}
-        <Link
-          href="/my"
-          className={[
-            "flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors h-16",
-            isActive("/my") ? "text-red" : "text-t2",
-          ].join(" ")}
-        >
+        <Link href="/my"
+          className={["flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors h-16", isActive("/my") ? "text-red" : "text-t2"].join(" ")}>
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12 20h9" />
             <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
