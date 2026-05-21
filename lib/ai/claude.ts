@@ -12,15 +12,33 @@ export type ClaudeMessage = {
   content: string;
 };
 
+/** @deprecated streamClaude는 하위 호환용으로 유지됩니다. 신규 코드는 createClaudeSession / resumeClaudeSession을 사용하세요. */
 export type ClaudeStreamOptions = {
   systemPrompt: string;
   messages: ClaudeMessage[];
-  model?: string; // 사용할 Claude 모델 ID (선택)
-  onChunk: (text: string) => void; // 스트리밍 청크 콜백
+  model?: string;
+  onChunk: (text: string) => void;
   onDone: (fullText: string) => void;
   onError: (err: Error) => void;
-  signal?: AbortSignal; // 클라이언트 연결 끊김 시 프로세스 종료용
+  signal?: AbortSignal;
 };
+
+/** stream-json 출력에서 assistant 텍스트 청크 라인 */
+type StreamJsonAssistantLine = {
+  type: "assistant";
+  subtype: "text";
+  text: string;
+};
+
+/** stream-json 출력에서 결과 라인 */
+type StreamJsonResultLine = {
+  type: "result";
+  subtype: string;
+  session_id: string;
+  result: string;
+};
+
+type StreamJsonLine = StreamJsonAssistantLine | StreamJsonResultLine | { type: string };
 
 // ─────────────────────────────────────────────
 // 내부 상수
@@ -28,17 +46,315 @@ export type ClaudeStreamOptions = {
 
 const CLAUDE_TIMEOUT_MS = Number(process.env.CLAUDE_TIMEOUT_MS) || 120_000;
 
+/** 세션 만료 판별 키워드 목록 */
+const SESSION_EXPIRED_PATTERNS = [
+  "session not found",
+  "does not exist",
+  "invalid session",
+  "no such session",
+];
+
+/** stderr 문자열이 세션 만료 오류인지 확인 */
+function isSessionExpiredError(stderr: string): boolean {
+  const lower = stderr.toLowerCase();
+  return SESSION_EXPIRED_PATTERNS.some((p) => lower.includes(p));
+}
+
 /**
- * 대화 이력 배열을 단일 프롬프트 문자열로 조합
- * Claude CLI의 -p 인자로 전달할 텍스트 생성
+ * stream-json 한 줄을 파싱. 빈 줄이나 JSON이 아닌 줄은 null 반환
  */
-function buildPromptFromMessages(messages: ClaudeMessage[]): string {
-  return messages
-    .map((m) => {
-      const label = m.role === "user" ? "Human" : "Assistant";
-      return `${label}: ${m.content}`;
-    })
-    .join("\n\n");
+function parseStreamJsonLine(line: string): StreamJsonLine | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed) as StreamJsonLine;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Claude CLI 프로세스를 종료하고 모든 리스너를 제거
+ */
+function killProc(proc: ReturnType<typeof spawn>): void {
+  proc.stdout?.removeAllListeners();
+  proc.stderr?.removeAllListeners();
+  proc.removeAllListeners("close");
+  proc.removeAllListeners("error");
+  proc.kill("SIGTERM");
+}
+
+// ─────────────────────────────────────────────
+// 공개 함수: createClaudeSession
+// ─────────────────────────────────────────────
+
+/**
+ * Claude CLI 세션을 신규 생성하고 첫 메시지를 스트리밍으로 전송
+ *
+ * --output-format stream-json 으로 호출하여 session_id를 수신한다.
+ * previousSummary가 있으면 systemPrompt 뒤에 이전 줄거리를 append한다.
+ *
+ * @param options.systemPrompt   시스템 프롬프트
+ * @param options.previousSummary 이전 세션 줄거리 (있을 경우 프롬프트에 포함)
+ * @param options.firstMessage   첫 사용자 메시지
+ * @param options.model          Claude 모델 ID (선택)
+ * @param options.onChunk        텍스트 청크 콜백
+ * @param options.onDone         완료 콜백 (전체 텍스트, 세션 ID)
+ * @param options.onError        오류 콜백
+ * @param options.signal         AbortSignal (연결 끊김 시 프로세스 종료)
+ */
+export async function createClaudeSession(options: {
+  systemPrompt: string;
+  previousSummary?: string;
+  firstMessage: string;
+  model?: string;
+  onChunk: (text: string) => void;
+  onDone: (fullText: string, sessionId: string) => void;
+  onError: (err: Error) => void;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const {
+    systemPrompt,
+    previousSummary,
+    firstMessage,
+    model,
+    onChunk,
+    onDone,
+    onError,
+    signal,
+  } = options;
+
+  // 이전 줄거리가 있으면 시스템 프롬프트에 append
+  let fullSystemPrompt = systemPrompt;
+  if (previousSummary?.trim()) {
+    fullSystemPrompt +=
+      `\n\n[이전 대화 줄거리]\n${previousSummary.trim()}\n위 내용을 바탕으로 대화를 이어나가세요.`;
+  }
+
+  const args: string[] = ["--output-format", "stream-json"];
+
+  if (fullSystemPrompt.trim().length > 0) {
+    args.push("--system-prompt", fullSystemPrompt);
+  }
+
+  args.push("-p", firstMessage);
+
+  const resolvedModel = model ?? process.env.CLAUDE_MODEL;
+  if (resolvedModel) {
+    args.push("--model", resolvedModel);
+  }
+
+  return _runStreamJson({ args, onChunk, onDone, onError, signal });
+}
+
+// ─────────────────────────────────────────────
+// 공개 함수: resumeClaudeSession
+// ─────────────────────────────────────────────
+
+/**
+ * 기존 Claude CLI 세션을 --resume으로 재개하여 메시지를 스트리밍으로 전송
+ *
+ * stderr에 세션 만료 패턴이 감지되면 onSessionExpired 콜백을 호출한다.
+ *
+ * @param options.claudeSessionId  Claude 세션 ID
+ * @param options.message          전송할 사용자 메시지
+ * @param options.model            Claude 모델 ID (선택)
+ * @param options.onChunk          텍스트 청크 콜백
+ * @param options.onDone           완료 콜백 (전체 텍스트, 세션 ID)
+ * @param options.onError          오류 콜백
+ * @param options.onSessionExpired 세션 만료 콜백
+ * @param options.signal           AbortSignal
+ */
+export async function resumeClaudeSession(options: {
+  claudeSessionId: string;
+  message: string;
+  model?: string;
+  onChunk: (text: string) => void;
+  onDone: (fullText: string, sessionId: string) => void;
+  onError: (err: Error) => void;
+  onSessionExpired: () => void;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const {
+    claudeSessionId,
+    message,
+    model,
+    onChunk,
+    onDone,
+    onError,
+    onSessionExpired,
+    signal,
+  } = options;
+
+  const args: string[] = [
+    "--output-format",
+    "stream-json",
+    "--resume",
+    claudeSessionId,
+    "-p",
+    message,
+  ];
+
+  const resolvedModel = model ?? process.env.CLAUDE_MODEL;
+  if (resolvedModel) {
+    args.push("--model", resolvedModel);
+  }
+
+  return _runStreamJson({
+    args,
+    onChunk,
+    onDone,
+    onError: (err) => {
+      // 오류 메시지에서 세션 만료 여부를 한 번 더 확인
+      if (isSessionExpiredError(err.message)) {
+        onSessionExpired();
+      } else {
+        onError(err);
+      }
+    },
+    onSessionExpiredFromStderr: onSessionExpired,
+    signal,
+  });
+}
+
+// ─────────────────────────────────────────────
+// 내부 함수: _runStreamJson
+// ─────────────────────────────────────────────
+
+/**
+ * --output-format stream-json 방식으로 Claude CLI를 실행하는 내부 공통 함수
+ *
+ * stdout JSONL 파싱:
+ * - type==="assistant" && subtype==="text"  → onChunk(text)
+ * - type==="result"                          → onDone(result, session_id)
+ *
+ * stderr 세션 만료 패턴 감지 시 onSessionExpiredFromStderr 호출
+ */
+function _runStreamJson(params: {
+  args: string[];
+  onChunk: (text: string) => void;
+  onDone: (fullText: string, sessionId: string) => void;
+  onError: (err: Error) => void;
+  onSessionExpiredFromStderr?: () => void;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const {
+    args,
+    onChunk,
+    onDone,
+    onError,
+    onSessionExpiredFromStderr,
+    signal,
+  } = params;
+
+  return new Promise<void>((resolve) => {
+    let fullText = "";
+    let sessionId = "";
+    let stderrBuf = "";
+    let settled = false;
+    let lineBuffer = "";
+
+    const proc = spawn("claude", args, { env: process.env });
+
+    function settle(fn: () => void) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killProc(proc);
+      fn();
+      resolve();
+    }
+
+    const timer = setTimeout(() => {
+      settle(() => onError(new Error("Claude CLI 타임아웃: 제한 시간 초과")));
+    }, CLAUDE_TIMEOUT_MS);
+
+    // 클라이언트 연결 끊김 시 프로세스 종료
+    signal?.addEventListener(
+      "abort",
+      () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          killProc(proc);
+          resolve();
+        }
+      },
+      { once: true }
+    );
+
+    proc.stdout.on("data", (data: Buffer) => {
+      if (settled) return;
+
+      lineBuffer += data.toString();
+      const lines = lineBuffer.split("\n");
+      // 마지막 줄은 아직 완성되지 않았을 수 있으므로 버퍼에 유지
+      lineBuffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        const parsed = parseStreamJsonLine(line);
+        if (!parsed) continue;
+
+        if (
+          parsed.type === "assistant" &&
+          (parsed as StreamJsonAssistantLine).subtype === "text"
+        ) {
+          const chunk = (parsed as StreamJsonAssistantLine).text;
+          fullText += chunk;
+          onChunk(chunk);
+        } else if (parsed.type === "result") {
+          const resultLine = parsed as StreamJsonResultLine;
+          sessionId = resultLine.session_id ?? "";
+          // result 라인의 result 필드가 있으면 fullText로 덮어쓰기 (더 신뢰성 높음)
+          if (resultLine.result) {
+            fullText = resultLine.result;
+          }
+        }
+      }
+    });
+
+    proc.stderr.on("data", (data: Buffer) => {
+      const chunk = data.toString();
+      stderrBuf += chunk;
+      console.error("[claude] stderr:", chunk);
+
+      // 세션 만료 즉시 감지 → 조기 종료
+      if (onSessionExpiredFromStderr && isSessionExpiredError(stderrBuf)) {
+        settle(() => onSessionExpiredFromStderr());
+      }
+    });
+
+    proc.on("close", (code: number | null) => {
+      if (settled) return;
+
+      // 남은 lineBuffer 처리
+      if (lineBuffer.trim()) {
+        const parsed = parseStreamJsonLine(lineBuffer);
+        if (parsed?.type === "result") {
+          const resultLine = parsed as StreamJsonResultLine;
+          sessionId = resultLine.session_id ?? sessionId;
+          if (resultLine.result) fullText = resultLine.result;
+        }
+      }
+
+      if (code === 0) {
+        settle(() => onDone(fullText.trim(), sessionId));
+      } else {
+        // stderr에 세션 만료 패턴이 있으면 만료 콜백 우선
+        if (onSessionExpiredFromStderr && isSessionExpiredError(stderrBuf)) {
+          settle(() => onSessionExpiredFromStderr!());
+        } else {
+          const errMsg =
+            stderrBuf.trim() || `Claude CLI 종료 코드: ${code ?? "unknown"}`;
+          settle(() => onError(new Error(`Claude CLI 오류: ${errMsg}`)));
+        }
+      }
+    });
+
+    proc.on("error", (err: Error) => {
+      settle(() => onError(new Error(`Claude CLI 실행 실패: ${err.message}`)));
+    });
+  });
 }
 
 // ─────────────────────────────────────────────
@@ -48,12 +364,12 @@ function buildPromptFromMessages(messages: ClaudeMessage[]): string {
 /**
  * Claude CLI를 호출하여 단일 응답을 반환 (스트리밍 없음)
  *
- * 내부적으로 `claude --print --no-preamble --system <system> -p <message>` 실행
- * timeout 30초 초과 시 Error("타임아웃") throw
+ * 내부적으로 `claude --print --system-prompt <system> -p <message>` 실행
+ * timeout 초과 시 Error("타임아웃") throw
  *
- * @param systemPrompt  시스템 프롬프트 (캐릭터 페르소나 등)
+ * @param systemPrompt  시스템 프롬프트
  * @param userMessage   사용자 입력 메시지
- * @param model         사용할 Claude 모델 ID (선택, 없으면 환경변수 CLAUDE_MODEL 사용)
+ * @param model         사용할 Claude 모델 ID (선택)
  * @returns             Claude 응답 전체 텍스트
  */
 export async function askClaude(
@@ -62,7 +378,6 @@ export async function askClaude(
   model?: string
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    // CLI 인자 구성
     const args: string[] = ["--print"];
 
     if (systemPrompt.trim().length > 0) {
@@ -71,7 +386,6 @@ export async function askClaude(
 
     args.push("-p", userMessage);
 
-    // 모델 우선순위: 인자 model > 환경변수 CLAUDE_MODEL > CLI 기본값
     const resolvedModel = model ?? process.env.CLAUDE_MODEL;
     if (resolvedModel) {
       args.push("--model", resolvedModel);
@@ -81,27 +395,18 @@ export async function askClaude(
     let stderr = "";
     let settled = false;
 
-    const proc = spawn("claude", args, {
-      env: process.env,
-      // timeout은 spawn 옵션에서 직접 지원하지 않으므로 수동 처리
-    });
+    const proc = spawn("claude", args, { env: process.env });
 
-    // 프로세스와 관련 리스너를 일괄 정리 후 종료
-    function killProc() {
-      proc.stdout.removeAllListeners();
-      proc.stderr.removeAllListeners();
-      proc.removeAllListeners("close");
-      proc.removeAllListeners("error");
-      proc.kill("SIGTERM");
+    function killAndSettle(fn: () => void) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killProc(proc);
+      fn();
     }
 
-    // 타임아웃 처리
     const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        killProc();
-        reject(new Error("Claude CLI 타임아웃: 30초 초과"));
-      }
+      killAndSettle(() => reject(new Error("Claude CLI 타임아웃: 제한 시간 초과")));
     }, CLAUDE_TIMEOUT_MS);
 
     proc.stdout.on("data", (data: Buffer) => {
@@ -113,40 +418,33 @@ export async function askClaude(
     });
 
     proc.on("close", (code: number | null) => {
-      clearTimeout(timer);
       if (settled) return;
-      settled = true;
-
-      if (code === 0) {
-        resolve(stdout.trim());
-      } else {
-        const errMsg = stderr.trim() || `Claude CLI 종료 코드: ${code ?? "unknown"}`;
-        reject(new Error(`Claude CLI 오류: ${errMsg}`));
-      }
+      killAndSettle(() => {
+        if (code === 0) {
+          resolve(stdout.trim());
+        } else {
+          const errMsg =
+            stderr.trim() || `Claude CLI 종료 코드: ${code ?? "unknown"}`;
+          reject(new Error(`Claude CLI 오류: ${errMsg}`));
+        }
+      });
     });
 
     proc.on("error", (err: Error) => {
-      clearTimeout(timer);
-      if (settled) return;
-      settled = true;
-
-      // claude 커맨드를 찾을 수 없는 경우 등 OS 레벨 오류
-      reject(new Error(`Claude CLI 실행 실패: ${err.message}`));
+      killAndSettle(() =>
+        reject(new Error(`Claude CLI 실행 실패: ${err.message}`))
+      );
     });
   });
 }
 
 // ─────────────────────────────────────────────
-// 공개 함수: streamClaude
+// @deprecated: streamClaude — 하위 호환용 유지
 // ─────────────────────────────────────────────
 
 /**
- * Claude CLI를 호출하여 스트리밍 방식으로 응답을 받아옴
- *
- * stdout 데이터가 들어올 때마다 onChunk 콜백 호출
- * 완료 시 onDone(전체 텍스트), 오류 시 onError
- *
- * @param options  ClaudeStreamOptions
+ * @deprecated 신규 코드는 createClaudeSession / resumeClaudeSession을 사용하세요.
+ * 매 요청마다 전체 대화 이력을 재전송하는 방식으로 비효율적입니다.
  */
 export async function streamClaude(options: ClaudeStreamOptions): Promise<void> {
   const { systemPrompt, messages, model, onChunk, onDone, onError, signal } = options;
@@ -157,10 +455,11 @@ export async function streamClaude(options: ClaudeStreamOptions): Promise<void> 
     ? messages.slice(0, messages.lastIndexOf(lastUserMsg))
     : messages;
 
-  // 이전 대화 이력이 있으면 컨텍스트로 prepend
   const contextPrefix =
     previousMessages.length > 0
-      ? `[이전 대화]\n${buildPromptFromMessages(previousMessages)}\n\n[현재 메시지]\n`
+      ? `[이전 대화]\n${previousMessages
+          .map((m) => `${m.role === "user" ? "Human" : "Assistant"}: ${m.content}`)
+          .join("\n\n")}\n\n[현재 메시지]\n`
       : "";
 
   const userMessage = contextPrefix + (lastUserMsg?.content ?? "");
@@ -173,7 +472,6 @@ export async function streamClaude(options: ClaudeStreamOptions): Promise<void> 
 
   args.push("-p", userMessage);
 
-  // 모델 우선순위: 인자 model > 환경변수 CLAUDE_MODEL > CLI 기본값
   const resolvedModel = model ?? process.env.CLAUDE_MODEL;
   if (resolvedModel) {
     args.push("--model", resolvedModel);
@@ -185,33 +483,31 @@ export async function streamClaude(options: ClaudeStreamOptions): Promise<void> 
 
     const proc = spawn("claude", args, { env: process.env });
 
-    // 프로세스와 관련 리스너를 일괄 정리 후 종료
-    function killProc() {
-      proc.stdout.removeAllListeners();
-      proc.stderr.removeAllListeners();
-      proc.removeAllListeners("close");
-      proc.removeAllListeners("error");
-      proc.kill("SIGTERM");
+    function settle(fn: () => void) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killProc(proc);
+      fn();
+      resolve();
     }
 
     const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        killProc();
-        onError(new Error("Claude CLI 타임아웃: 30초 초과"));
-        resolve();
-      }
+      settle(() => onError(new Error("Claude CLI 타임아웃: 제한 시간 초과")));
     }, CLAUDE_TIMEOUT_MS);
 
-    // 클라이언트 연결 끊김 시 프로세스 즉시 종료
-    signal?.addEventListener("abort", () => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        killProc();
-        resolve();
-      }
-    }, { once: true });
+    signal?.addEventListener(
+      "abort",
+      () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          killProc(proc);
+          resolve();
+        }
+      },
+      { once: true }
+    );
 
     proc.stdout.on("data", (data: Buffer) => {
       const chunk = data.toString();
@@ -220,30 +516,19 @@ export async function streamClaude(options: ClaudeStreamOptions): Promise<void> 
     });
 
     proc.stderr.on("data", (data: Buffer) => {
-      // stderr는 로그에만 기록, 응답에는 포함하지 않음
       console.error("[claude] stderr:", data.toString());
     });
 
     proc.on("close", (code: number | null) => {
-      clearTimeout(timer);
-      if (settled) return;
-      settled = true;
-
       if (code === 0) {
-        onDone(fullText.trim());
+        settle(() => onDone(fullText.trim()));
       } else {
-        onError(new Error(`Claude CLI 종료 코드: ${code ?? "unknown"}`));
+        settle(() => onError(new Error(`Claude CLI 종료 코드: ${code ?? "unknown"}`)));
       }
-      resolve();
     });
 
     proc.on("error", (err: Error) => {
-      clearTimeout(timer);
-      if (settled) return;
-      settled = true;
-
-      onError(new Error(`Claude CLI 실행 실패: ${err.message}`));
-      resolve();
+      settle(() => onError(new Error(`Claude CLI 실행 실패: ${err.message}`)));
     });
   });
 }

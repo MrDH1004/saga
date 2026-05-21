@@ -1,12 +1,12 @@
 @echo off
 title SAGA Server Restart
 
-echo [SAGA] ê¸°ì¡´ ì„œë²„ ì¢…ë£Œ ì¤‘...
+echo [SAGA] ±âÁ¸ ¼­¹ö Á¾·á Áß...
 taskkill /F /IM node.exe    > nul 2>&1
 taskkill /F /IM tsx.exe     > nul 2>&1
 taskkill /F /IM python.exe  > nul 2>&1
 taskkill /F /IM pythonw.exe > nul 2>&1
-echo  [Done] node / SD Forge í”„ë¡œì„¸ìŠ¤ ì¢…ë£Œ ì™„ë£Œ
+echo  [Done] node / SD Forge ÇÁ·Î¼¼½º Á¾·á ¿Ï·á
 timeout /t 2 > nul
 
 echo [SAGA] Restarting server...

@@ -1,13 +1,13 @@
 @echo off
 title SAGA Server Stop
 
-echo [SAGA] ì„œë²„ ì¢…ë£Œ ì¤‘...
+echo [SAGA] ¼­¹ö Á¾·á Áß...
 echo.
 taskkill /F /IM node.exe    > nul 2>&1
 taskkill /F /IM tsx.exe     > nul 2>&1
 taskkill /F /IM python.exe  > nul 2>&1
 taskkill /F /IM pythonw.exe > nul 2>&1
-echo  [Done] node / SD Forge í”„ë¡œì„¸ìŠ¤ ì¢…ë£Œ ì™„ë£Œ
+echo  [Done] node / SD Forge ÇÁ·Î¼¼½º Á¾·á ¿Ï·á
 echo.
-echo [SAGA] ëª¨ë“  ì„œë²„ê°€ ì¤‘ì§€ë˜ì—ˆìŠµë‹ˆë‹¤.
+echo [SAGA] ¸ðµç ¼­¹ö°¡ ÁßÁöµÇ¾ú½À´Ï´Ù.
 timeout /t 2 > nul

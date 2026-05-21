@@ -194,13 +194,16 @@ function ErrorScreen({ message }: { message: string }) {
   );
 }
 
-function DotsTyping() {
+function DotsTyping({ seconds }: { seconds: number }) {
   return (
-    <div className="flex items-center gap-1 py-2">
+    <div className="flex items-center gap-1.5 py-2">
       {[0, 160, 320].map((delay) => (
         <span key={delay} className="w-1.5 h-1.5 rounded-full bg-t2 animate-bounce"
           style={{ animationDelay: `${delay}ms`, animationDuration: "800ms" }} />
       ))}
+      {seconds > 0 && (
+        <span className="ml-1 text-xs text-t2/50 font-mono">{seconds}s</span>
+      )}
     </div>
   );
 }
@@ -394,6 +397,7 @@ export default function StoryPlayPage() {
   // ── 채팅 ──
   const [playMessages, setPlayMessages] = useState<PlayMessage[]>([]);
   const [isSending, setIsSending] = useState(false);
+  const [sendingSeconds, setSendingSeconds] = useState(0);
   const [inputValue, setInputValue] = useState("");
   const [currentChoices, setCurrentChoices] = useState<string[]>([]);
 
@@ -412,7 +416,7 @@ export default function StoryPlayPage() {
   const [selectedModel, setSelectedModel] = useState<ClaudeModelId>(DEFAULT_MODEL);
   const [prefetchId, setPrefetchId] = useState<string | null>(null);
   const [prefetchEnabled, setPrefetchEnabled] = useState<boolean>(() => {
-    try { return localStorage.getItem("saga-play-prefetch") !== "off"; } catch { return true; }
+    try { return localStorage.getItem("saga-play-prefetch") === "on"; } catch { return false; }
   });
 
   // ── 첫 턴 자동 시작 ──
@@ -652,6 +656,14 @@ export default function StoryPlayPage() {
     if (isFetchingMorePlay) return;
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [playMessages, isSending, isFetchingMorePlay]);
+
+  // ── 응답 대기 타이머 ──
+  useEffect(() => {
+    if (!isSending) { setSendingSeconds(0); return; }
+    setSendingSeconds(0);
+    const timer = setInterval(() => setSendingSeconds((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [isSending]);
 
   // ── 첫 턴 자동 호출 ──
   useEffect(() => {
@@ -1224,6 +1236,7 @@ export default function StoryPlayPage() {
                     <div className="bg-bg2 text-t1 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%] text-sm leading-relaxed">
                       {parseStoryMarkdown(msg.content)}
                     </div>
+                    <span className="text-xs text-t2/40 font-mono px-1">{msg.content.length}자</span>
                     {msgIdx === playMessages.length - 1 && currentChoices.length > 0 && !isSending && (
                       <div className="w-full flex flex-col gap-1 mt-1" style={{ maxWidth: "85%" }}>
                         {currentChoices.map((choice, ci) => (
@@ -1249,7 +1262,7 @@ export default function StoryPlayPage() {
 
               {isSending && (
                 <div className="flex justify-start">
-                  <div className="bg-bg2 rounded-2xl rounded-tl-sm px-4"><DotsTyping /></div>
+                  <div className="bg-bg2 rounded-2xl rounded-tl-sm px-4"><DotsTyping seconds={sendingSeconds} /></div>
                 </div>
               )}
 

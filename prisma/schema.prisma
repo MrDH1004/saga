@@ -149,17 +149,19 @@ model Keyword {
 
 /// 채팅 세션
 model ChatSession {
-  id          String   @id @default(cuid())
-  userId      String
-  characterId String
-  title       String?
-  model       String   @default("claude-sonnet-4-6")
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id              String   @id @default(cuid())
+  userId          String
+  characterId     String
+  title           String?
+  model           String   @default("claude-sonnet-4-6")
+  claudeSessionId String?  // Claude CLI --resume용 세션 ID
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
   messages  Message[]
+  summary   ConversationSummary?
 
   @@index([userId, characterId])
   @@index([userId, createdAt])
@@ -180,23 +182,25 @@ model Message {
 
 /// 스토리 플레이 세션
 model PlaySession {
-  id          String   @id @default(cuid())
-  userId      String
-  storyId     String
-  chapterId   String
-  branchId    String?
-  playerSetup String   // JSON string (PlayerSetup)
-  charStatus  String   // JSON string (CharacterStatus)
-  turnCount   Int      @default(0)
-  lastMessage String?  // 마지막 AI 응답 미리보기 (100자 이내)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id              String   @id @default(cuid())
+  userId          String
+  storyId         String
+  chapterId       String
+  branchId        String?
+  playerSetup     String   // JSON string (PlayerSetup)
+  charStatus      String   // JSON string (CharacterStatus)
+  turnCount       Int      @default(0)
+  lastMessage     String?  // 마지막 AI 응답 미리보기 (100자 이내)
+  claudeSessionId String?  // Claude CLI --resume용 세션 ID
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   story    Story        @relation(fields: [storyId], references: [id], onDelete: Cascade)
   messages PlayMessage[]
   // Phase 2 — 커스텀 스탯 값
   statValues PlayStatValue[]
+  summary    ConversationSummary?
 
   @@index([userId, updatedAt])
   @@index([storyId])
@@ -351,4 +355,27 @@ model StoryMedia {
 
   @@index([storyId])
   @@index([storyId, category, situation])
+}
+
+// ─────────────────────────────────────────────
+// Phase 6 — Claude 세션 & 대화 줄거리 시스템
+// ─────────────────────────────────────────────
+
+/// 대화 줄거리 (세션 종료/20턴마다 저장)
+model ConversationSummary {
+  id               String       @id @default(cuid())
+  sessionType      String       // "CHAT" | "PLAY"
+  chatSessionId    String?      @unique
+  playSessionId    String?      @unique
+  summary          String
+  turnCount        Int          @default(0)
+  lastSummarizedAt DateTime     @default(now())
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  chatSession ChatSession? @relation(fields: [chatSessionId], references: [id], onDelete: Cascade)
+  playSession PlaySession? @relation(fields: [playSessionId], references: [id], onDelete: Cascade)
+
+  @@index([chatSessionId])
+  @@index([playSessionId])
 }

@@ -168,9 +168,11 @@ POST   /api/chat/sessions                      세션 생성
 GET    /api/chat/sessions/[sessionId]          세션 상세
 GET    /api/chat/sessions/[sessionId]/messages 메시지 목록
 GET    /api/chat/sessions/[sessionId]/stream   채팅 스트리밍 (SSE)
+POST   /api/chat/sessions/[sessionId]/summarize 채팅 세션 줄거리 수동 생성
 GET    /api/play-sessions                      플레이 세션 목록
 POST   /api/play-sessions                      플레이 세션 생성
 GET    /api/play-sessions/[id]                 플레이 세션 상세
+POST   /api/play-sessions/[id]/summarize       플레이 세션 줄거리 수동 생성
 POST   /api/ai/story-profile                   AI 스토리 프로필 생성
 POST   /api/generate/image                     이미지 생성 (구버전)
 GET    /api/sd/health                          SD 서버 상태 확인
@@ -204,6 +206,7 @@ DELETE /api/users/me                           회원 탈퇴 (soft delete)
 | StoryEnding | 엔딩 정의 (Phase 3) |
 | EndingCondition | 엔딩 조건 (Phase 3) |
 | StoryMedia | 상황 이미지 미디어 (Phase 5) |
+| ConversationSummary | 대화 줄거리 (Phase 6) |
 
 > `User` 모델: `bio`, `profileImage`, `isActive` 필드 활용 (Phase 6)
 
