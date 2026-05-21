@@ -108,6 +108,12 @@ export type StoryListItem = {
   isAdult: boolean;
 };
 
+export type FactionPresets = {
+  factionTypes: string[];
+  factions: Record<string, string[]>;
+  backgrounds: string[];
+};
+
 export type StoryDetail = StoryListItem & {
   chapters: StoryChapterSummary[];
   isLiked?: boolean;
@@ -123,6 +129,8 @@ export type StoryDetail = StoryListItem & {
   maxOutput: number;
   target: string | null;
   conversationFormat: string | null;
+  // 세력 프리셋 (AI 자동 생성)
+  factionPresets: FactionPresets;
 };
 
 // ─────────────────────────────────────────────
@@ -251,9 +259,25 @@ export function serializeStoryDetail(
     isAdult: raw.isAdult,
     target: raw.target ?? null,
     conversationFormat: raw.conversationFormat ?? null,
+    // 세력 프리셋
+    factionPresets: safeParseFactionPresets(raw.factionPresets),
     ...(options?.isLiked !== undefined && { isLiked: options.isLiked }),
     ...(options?.isBookmarked !== undefined && {
       isBookmarked: options.isBookmarked,
     }),
   };
+}
+
+function safeParseFactionPresets(raw: string): FactionPresets {
+  try {
+    const parsed = JSON.parse(raw) as Partial<FactionPresets>;
+    if (
+      Array.isArray(parsed.factionTypes) &&
+      typeof parsed.factions === "object" &&
+      Array.isArray(parsed.backgrounds)
+    ) {
+      return parsed as FactionPresets;
+    }
+  } catch { /* ignore */ }
+  return { factionTypes: [], factions: {}, backgrounds: [] };
 }
