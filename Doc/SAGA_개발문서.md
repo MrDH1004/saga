@@ -1,7 +1,7 @@
 # SAGA — AI 소설·캐릭터 채팅 플랫폼 개발 문서
 
 > **개인 PC 베타 운용 기준** | 무료 스택 | 로컬 우선 설계  
-> 최종 업데이트: 2026-05-16 (2차)
+> 최종 업데이트: 2026-05-21 (프롤로그 0화 뷰 도입)
 
 ---
 
@@ -587,6 +587,10 @@ npx tsc --noEmit     # TypeScript 오류 확인
   - 분기 생성, 재생성, 자동재생(3턴)
   - localStorage + DB(PlaySession/PlayMessage) 이중 저장
   - 사이드바 최근대화 탭 통합
+  - **프롤로그 0화 뷰**: `story.prologue` 존재 시 챕터 진입 전 전용 화면 표시
+    - "0화. 프롤로그" 헤더 + 본문 → "1화 시작" 버튼으로 1화 진입
+    - `saga-play-prologue-{storyId}` localStorage 키로 읽음 상태 저장 (재방문 시 스킵)
+    - 2단계 로딩: 스토리·챕터 목록 먼저 로드(isBaseLoading) → 챕터 상세는 별도(isLoading)
 
 **캐릭터**
 - 캐릭터 CRUD
@@ -616,4 +620,4 @@ npx tsc --noEmit     # TypeScript 오류 확인
 
 ---
 
-*SAGA 개발문서 v2.2 — 2026-05-16 기준 실제 구현 현황*
+*SAGA 개발문서 v2.3 — 2026-05-21 기준 실제 구현 현황*

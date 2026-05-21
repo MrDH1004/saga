@@ -110,6 +110,9 @@ function lsProgressKey(sid: string) {
 function lsCustomStatsKey(sid: string, bid?: string) {
   return bid ? `saga-play-custom-${sid}-b${bid}` : `saga-play-custom-${sid}`;
 }
+function lsPrologueKey(sid: string) {
+  return `saga-play-prologue-${sid}`;
+}
 
 // ─────────────────────────────────────────────
 // 마크다운 파서
@@ -363,7 +366,8 @@ export default function StoryPlayPage() {
   const [chapters, setChapters] = useState<ChapterSummary[]>([]);
   const [statDefs, setStatDefs] = useState<StatDef[]>([]);
   const [endingDefs, setEndingDefs] = useState<EndingDef[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isBaseLoading, setIsBaseLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // ── 플레이어 설정 ──
@@ -436,6 +440,8 @@ export default function StoryPlayPage() {
       if (savedStatus) setCharStatus(JSON.parse(savedStatus) as CharacterStatus);
       const savedCustomStats = localStorage.getItem(lsCustomStatsKey(storyId, branchId));
       if (savedCustomStats) setCustomStats(JSON.parse(savedCustomStats) as Record<string, number>);
+      const savedPrologue = localStorage.getItem(lsPrologueKey(storyId));
+      if (savedPrologue === "true") setPrologueRead(true);
     } catch {
       if (!branchId) setShowStartModal(true);
     }
@@ -492,35 +498,57 @@ export default function StoryPlayPage() {
     } catch { /* ignore */ }
   }, [storyId, chapterId, branchId]);
 
-  // ── 스토리 + 챕터 + 스탯/엔딩 로딩 ──
+  // ── 기본 데이터 로딩 (스토리 + 챕터 목록) ──
+  useEffect(() => {
+    if (!storyId) return;
+    let cancelled = false;
+    async function loadBase() {
+      try {
+        const [storyRes, chaptersRes] = await Promise.all([
+          fetch(`/api/stories/${storyId}`),
+          fetch(`/api/stories/${storyId}/chapters`),
+        ]);
+        if (cancelled) return;
+        if (storyRes.ok) setStory((await storyRes.json()) as StoryDetail);
+        if (chaptersRes.ok) {
+          const d = (await chaptersRes.json()) as { chapters: ChapterSummary[] };
+          setChapters(d.chapters ?? []);
+        }
+      } catch { /* ignore */ } finally {
+        if (!cancelled) setIsBaseLoading(false);
+      }
+    }
+    loadBase();
+    return () => { cancelled = true; };
+  }, [storyId]);
+
+  // ── 챕터 상세 + 스탯/엔딩 로딩 ──
   useEffect(() => {
     if (!chapterId) return;
     let cancelled = false;
-    async function load() {
+    async function loadChapter() {
+      setIsLoading(true);
+      setLoadError(null);
       try {
-        const [storyRes, chapterRes, chaptersRes, statsRes, endingsRes] = await Promise.all([
-          fetch(`/api/stories/${storyId}`),
+        const [chapterRes, statsRes, endingsRes] = await Promise.all([
           fetch(`/api/stories/${storyId}/chapters/${chapterId}`),
-          fetch(`/api/stories/${storyId}/chapters`),
           fetch(`/api/stories/${storyId}/stats`),
           fetch(`/api/stories/${storyId}/endings`),
         ]);
         if (cancelled) return;
-        if (!storyRes.ok || !chapterRes.ok) {
-          setLoadError("스토리 또는 챕터를 불러올 수 없습니다.");
+        if (!chapterRes.ok) {
+          setLoadError("챕터를 불러올 수 없습니다.");
           return;
         }
-        const storyData = (await storyRes.json()) as StoryDetail;
-        const chapterData = (await chapterRes.json()) as ChapterDetail;
-        const chaptersData = chaptersRes.ok ? (await chaptersRes.json()) as { chapters: ChapterSummary[] } : { chapters: [] };
-        const statsData = statsRes.ok ? (await statsRes.json()) as { statDefs: StatDef[] } : { statDefs: [] };
-        const endingsData = endingsRes.ok ? (await endingsRes.json()) as { endings: EndingDef[] } : { endings: [] };
-        if (cancelled) return;
-        setStory(storyData);
-        setChapter(chapterData);
-        setChapters(chaptersData.chapters);
-        setStatDefs(statsData.statDefs);
-        setEndingDefs(endingsData.endings);
+        setChapter((await chapterRes.json()) as ChapterDetail);
+        if (statsRes.ok) {
+          const d = (await statsRes.json()) as { statDefs: StatDef[] };
+          setStatDefs(d.statDefs);
+        }
+        if (endingsRes.ok) {
+          const d = (await endingsRes.json()) as { endings: EndingDef[] };
+          setEndingDefs(d.endings);
+        }
       } catch (err) {
         if (!cancelled) {
           console.error("[StoryPlayPage]", err);
@@ -530,15 +558,13 @@ export default function StoryPlayPage() {
         if (!cancelled) setIsLoading(false);
       }
     }
-    setIsLoading(true);
-    setLoadError(null);
-    load();
+    loadChapter();
     return () => { cancelled = true; };
   }, [storyId, chapterId]);
 
-  // ── 첫 챕터 리다이렉트 ──
+  // ── 첫 챕터 리다이렉트 (프롤로그 읽은 후에만) ──
   useEffect(() => {
-    if (!chapterId && chapters.length > 0) {
+    if (!chapterId && chapters.length > 0 && (prologueRead || !story?.prologue)) {
       try {
         const saved = localStorage.getItem(lsProgressKey(storyId));
         if (saved) {
@@ -551,7 +577,7 @@ export default function StoryPlayPage() {
       } catch { /* ignore */ }
       router.replace(`/story/${storyId}/play?chapter=${chapters[0].id}`);
     }
-  }, [chapterId, chapters, storyId, router]);
+  }, [chapterId, chapters, storyId, router, prologueRead, story]);
 
   // ── 자동 스크롤 ──
   useEffect(() => {
@@ -922,9 +948,79 @@ export default function StoryPlayPage() {
   // 렌더링
   // ─────────────────────────────────────────────
 
+  if (isBaseLoading) return <LoadingSkeleton />;
+  if (!story) return <ErrorScreen message="스토리를 불러올 수 없습니다." />;
+
+  // ── 0화: 프롤로그 뷰 ──
+  if (story.prologue && !prologueRead) {
+    return (
+      <>
+        {showStartModal && (
+          <StartSettingsModal storyTitle={story.title} genre={story.genre ?? []} onConfirm={handleSetupConfirm} />
+        )}
+        <div className="fixed top-14 bottom-0 md:left-60 right-0 flex justify-center bg-bg z-10 overflow-hidden">
+          <div className="w-full flex flex-col overflow-hidden" style={{ maxWidth: "900px" }}>
+            <header className="h-14 bg-bg2 border-b border-bg3 flex items-center px-4 gap-3 shrink-0">
+              <button type="button" onClick={() => router.push(`/stories/${storyId}`)} aria-label="뒤로"
+                className="w-8 h-8 flex items-center justify-center text-t2 hover:text-t1 transition-colors rounded-lg hover:bg-bg3 shrink-0">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg>
+              </button>
+              <div className="flex-1 min-w-0">
+                <p className="text-t1 font-semibold text-sm truncate">
+                  {story.title}
+                  <span className="text-t2 font-normal"> — 0화: 프롤로그</span>
+                </p>
+              </div>
+            </header>
+            <div className="flex-1 overflow-y-auto scrollbar-hide">
+              <article className="px-6 py-8 max-w-2xl mx-auto">
+                <div className="flex items-center gap-3 mb-8">
+                  <div className="w-px h-8 bg-red/60" />
+                  <div>
+                    <p className="text-xs font-semibold text-t2 uppercase tracking-widest mb-0.5">Prologue</p>
+                    <h2 className="text-t1 font-bold text-xl">0화. 프롤로그</h2>
+                  </div>
+                </div>
+                <div className="text-t2 leading-9 text-sm whitespace-pre-wrap">
+                  {parseStoryMarkdown(story.prologue)}
+                </div>
+              </article>
+            </div>
+            <div className="border-t border-bg3 bg-bg shrink-0 px-6 py-4 flex justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setPrologueRead(true);
+                  try { localStorage.setItem(lsPrologueKey(storyId), "true"); } catch { /* ignore */ }
+                  if (chapters.length > 0) {
+                    try {
+                      const saved = localStorage.getItem(lsProgressKey(storyId));
+                      if (saved) {
+                        const progress = JSON.parse(saved) as PlayProgress;
+                        if (progress.lastChapterId) {
+                          router.replace(`/story/${storyId}/play?chapter=${progress.lastChapterId}`);
+                          return;
+                        }
+                      }
+                    } catch { /* ignore */ }
+                    router.replace(`/story/${storyId}/play?chapter=${chapters[0].id}`);
+                  }
+                }}
+                className="flex items-center gap-2 px-8 py-3 bg-red hover:bg-red/80 text-white font-semibold text-sm rounded-xl transition-colors"
+              >
+                1화 시작
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6" /></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   if (isLoading) return <LoadingSkeleton />;
   if (loadError) return <ErrorScreen message={loadError} />;
-  if (!chapter || !story) return <ErrorScreen message="챕터를 불러올 수 없습니다." />;
+  if (!chapter) return <ErrorScreen message="챕터를 불러올 수 없습니다." />;
 
   const hasCustomStats = statDefs.length > 0;
   const mainMarginRight = (statusPanelOpen || customStatPanelOpen) ? "256px" : "0";
@@ -1012,20 +1108,6 @@ export default function StoryPlayPage() {
                 {parseStoryMarkdown(chapter.content)}
               </div>
             </article>
-
-            {/* 프롤로그 표시 */}
-            {story.prologue && !prologueRead && playMessages.length === 0 && (
-              <div className="mx-6 mb-4 bg-bg2/80 border border-bg3 rounded-2xl p-5 flex flex-col gap-3">
-                <p className="text-xs font-semibold text-t2 uppercase tracking-wider">Prologue</p>
-                <div className="text-sm text-t1 leading-relaxed whitespace-pre-wrap">
-                  {parseStoryMarkdown(story.prologue)}
-                </div>
-                <button type="button" onClick={() => setPrologueRead(true)}
-                  className="self-end text-xs px-4 py-1.5 bg-red/20 hover:bg-red/30 text-red rounded-lg transition-colors">
-                  계속하기 →
-                </button>
-              </div>
-            )}
 
             <div className="border-t border-bg3 mx-6" />
 
