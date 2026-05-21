@@ -1,7 +1,7 @@
 # SAGA — AI 소설·캐릭터 채팅 플랫폼 개발 문서
 
 > **개인 PC 베타 운용 기준** | 무료 스택 | 로컬 우선 설계  
-> 최종 업데이트: 2026-05-20 (코드 분리 리팩터링 반영 — playParser, playPromptBuilder, UI 컴포넌트 분리)
+> 최종 업데이트: 2026-05-21 (코드 분리 리팩터링 반영 — playParser, playPromptBuilder, UI 컴포넌트 분리 + 프롤로그 0화 뷰 도입)
 
 ---
 
@@ -510,11 +510,22 @@ npx tsc --noEmit     # 타입 오류 확인
 
 **스토리 (Phase 1~4)**
 - 스토리 CRUD, 챕터 CRUD
-- 좋아요 / 북마크
+- 좋아요 / 북마크 토글
 - 7탭 편집기 (프로필·스토리설정·시작설정·스탯·엔딩·미디어·공개설정)
 - WRTN 스타일 스토리 빌더
 - AI 프로필 자동 생성 (`/api/ai/story-profile`)
-- 플레이 (단발·SSE 스트리밍·프리페치)
+- 스토리 플레이 (인터랙티브 소설)
+  - StartSettingsModal: 세력·캐릭터 설정
+  - CharacterStatusPanel: 우측 STATUS 패널
+  - [STORY][STATUS_UPDATE][CHOICES] 파싱
+  - 분기 생성, 재생성, 자동재생(3턴)
+  - localStorage + DB(PlaySession/PlayMessage) 이중 저장
+  - 사이드바 최근대화 탭 통합
+  - **프롤로그 0화 뷰**: `story.prologue` 존재 시 챕터 진입 전 전용 화면 표시
+    - "0화. 프롤로그" 헤더 + 본문 → "1화 시작" 버튼으로 1화 진입
+    - `saga-play-prologue-{storyId}` localStorage 키로 읽음 상태 저장 (재방문 시 스킵)
+    - 2단계 로딩: 스토리·챕터 목록 먼저 로드(isBaseLoading) → 챕터 상세는 별도(isLoading)
+  - SSE 스트리밍·프리페치
 - 커스텀 스탯 시스템 (Phase 2)
 - 엔딩 시스템 N/R/SR/SSR (Phase 3)
 - 공개·등록 설정 (Phase 4)
@@ -564,4 +575,4 @@ npx tsc --noEmit     # 타입 오류 확인
 
 ---
 
-*SAGA 개발문서 v3.2 — 2026-05-20*
+*SAGA 개발문서 v3.3 — 2026-05-21 기준 실제 구현 현황*
