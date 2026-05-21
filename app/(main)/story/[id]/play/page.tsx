@@ -110,6 +110,9 @@ function lsProgressKey(sid: string) {
 function lsCustomStatsKey(sid: string, bid?: string) {
   return bid ? `saga-play-custom-${sid}-b${bid}` : `saga-play-custom-${sid}`;
 }
+function lsPrologueKey(sid: string) {
+  return `saga-play-prologue-${sid}`;
+}
 
 // ─────────────────────────────────────────────
 // 마크다운 파서
@@ -313,58 +316,6 @@ function EndingModal({
   );
 }
 
-// 챕터 전환 제안 모달
-function ChapterEndModal({
-  hasNext,
-  isAiSignal,
-  onConfirm,
-  onCancel,
-}: {
-  hasNext: boolean;
-  isAiSignal: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
-      <div className="bg-bg border border-bg3 rounded-2xl p-6 max-w-sm w-full mx-4 flex flex-col gap-4">
-        <div className="flex flex-col gap-2 text-center">
-          <div className="text-2xl">{isAiSignal ? "📖" : "⏱"}</div>
-          <p className="text-sm font-semibold text-t1">
-            {isAiSignal ? "챕터가 마무리되었습니다" : "챕터 진행 알림"}
-          </p>
-          <p className="text-xs text-t2 leading-relaxed">
-            {isAiSignal
-              ? "이야기의 흐름이 자연스럽게 마무리되었습니다."
-              : "현재 챕터에서 15턴을 진행했습니다."}
-            {hasNext
-              ? " 다음 화로 이동하시겠습니까?"
-              : " 마지막 챕터입니다."}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          {hasNext && (
-            <button
-              type="button"
-              onClick={onConfirm}
-              className="flex-1 py-2 bg-red hover:bg-red/80 text-white text-sm font-medium rounded-xl transition-colors"
-            >
-              다음 화로 이동
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onCancel}
-            className={`${hasNext ? "" : "flex-1 "}py-2 px-4 bg-bg2 hover:bg-bg3 text-t1 text-sm rounded-xl transition-colors border border-bg3`}
-          >
-            계속 플레이
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // 플레이 가이드 패널 (접이식)
 function PlayGuidePanel({ guide }: { guide: string }) {
   const [open, setOpen] = useState(false);
@@ -415,7 +366,8 @@ export default function StoryPlayPage() {
   const [chapters, setChapters] = useState<ChapterSummary[]>([]);
   const [statDefs, setStatDefs] = useState<StatDef[]>([]);
   const [endingDefs, setEndingDefs] = useState<EndingDef[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isBaseLoading, setIsBaseLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // ── 플레이어 설정 ──
@@ -434,10 +386,6 @@ export default function StoryPlayPage() {
   // ── 엔딩 모달 ──
   const [triggeredEnding, setTriggeredEnding] = useState<EndingDef | null>(null);
 
-  // ── 챕터 전환 모달 ──
-  const [showChapterEndModal, setShowChapterEndModal] = useState(false);
-  const [chapterEndIsAiSignal, setChapterEndIsAiSignal] = useState(false);
-
   // ── 프롤로그 표시 ──
   const [prologueRead, setPrologueRead] = useState(false);
 
@@ -449,11 +397,6 @@ export default function StoryPlayPage() {
 
   // ── DB 플레이 세션 ──
   const [playSessionId, setPlaySessionId] = useState<string | null>(null);
-
-  // ── 무한 스크롤 ──
-  const [hasMorePlayMsgs, setHasMorePlayMsgs] = useState(false);
-  const [nextPlayMsgCursor, setNextPlayMsgCursor] = useState<string | null>(null);
-  const [isFetchingMorePlay, setIsFetchingMorePlay] = useState(false);
 
   // ── 재생성 ──
   const [lastUserMessage, setLastUserMessage] = useState("");
@@ -483,7 +426,6 @@ export default function StoryPlayPage() {
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const playScrollRef = useRef<HTMLDivElement>(null);
 
   // ── localStorage 불러오기 ──
   useEffect(() => {
@@ -498,12 +440,14 @@ export default function StoryPlayPage() {
       if (savedStatus) setCharStatus(JSON.parse(savedStatus) as CharacterStatus);
       const savedCustomStats = localStorage.getItem(lsCustomStatsKey(storyId, branchId));
       if (savedCustomStats) setCustomStats(JSON.parse(savedCustomStats) as Record<string, number>);
+      const savedPrologue = localStorage.getItem(lsPrologueKey(storyId));
+      if (savedPrologue === "true") setPrologueRead(true);
     } catch {
       if (!branchId) setShowStartModal(true);
     }
   }, [storyId, branchId]);
 
-  // ── DB 세션 복원 (메타) ──
+  // ── DB 세션 복원 ──
   useEffect(() => {
     if (!sessionIdParam) return;
     setPlaySessionId(sessionIdParam);
@@ -514,6 +458,7 @@ export default function StoryPlayPage() {
           playerSetup: string;
           charStatus: string;
           turnCount: number;
+          messages: Array<{ id: string; role: string; content: string; choices?: string; createdAt: string }>;
         };
       } | null) => {
         if (!data?.session) return;
@@ -522,34 +467,19 @@ export default function StoryPlayPage() {
           if (s.playerSetup) setPlayerSetup(JSON.parse(s.playerSetup) as PlayerSetup);
           if (s.charStatus) setCharStatus(JSON.parse(s.charStatus) as CharacterStatus);
           if (typeof s.turnCount === "number") setTurnCount(s.turnCount);
+          if (s.messages?.length) {
+            const msgs: PlayMessage[] = s.messages.map((m) => ({
+              id: m.id,
+              role: m.role as "USER" | "ASSISTANT",
+              content: m.content,
+              choices: m.choices ? (JSON.parse(m.choices) as string[]) : undefined,
+              createdAt: m.createdAt,
+            }));
+            setPlayMessages(msgs);
+            const last = [...msgs].reverse().find((m) => m.role === "ASSISTANT");
+            if (last?.choices?.length) setCurrentChoices(last.choices);
+          }
         } catch { /* ignore */ }
-      })
-      .catch(() => {});
-  }, [sessionIdParam]);
-
-  // ── DB 세션 메시지 첫 페이지 로드 ──
-  useEffect(() => {
-    if (!sessionIdParam) return;
-    fetch(`/api/play-sessions/${sessionIdParam}/messages?limit=30`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: {
-        messages: Array<{ id: string; role: string; content: string; choices: string[] | null; createdAt: string }>;
-        hasMore: boolean;
-        nextCursor: string | null;
-      } | null) => {
-        if (!data) return;
-        const msgs: PlayMessage[] = data.messages.map((m) => ({
-          id: m.id,
-          role: m.role as "USER" | "ASSISTANT",
-          content: m.content,
-          choices: m.choices ?? undefined,
-          createdAt: m.createdAt,
-        }));
-        setPlayMessages(msgs);
-        setHasMorePlayMsgs(data.hasMore);
-        setNextPlayMsgCursor(data.nextCursor);
-        const last = [...msgs].reverse().find((m) => m.role === "ASSISTANT");
-        if (last?.choices?.length) setCurrentChoices(last.choices);
       })
       .catch(() => {});
   }, [sessionIdParam]);
@@ -568,35 +498,57 @@ export default function StoryPlayPage() {
     } catch { /* ignore */ }
   }, [storyId, chapterId, branchId]);
 
-  // ── 스토리 + 챕터 + 스탯/엔딩 로딩 ──
+  // ── 기본 데이터 로딩 (스토리 + 챕터 목록) ──
+  useEffect(() => {
+    if (!storyId) return;
+    let cancelled = false;
+    async function loadBase() {
+      try {
+        const [storyRes, chaptersRes] = await Promise.all([
+          fetch(`/api/stories/${storyId}`),
+          fetch(`/api/stories/${storyId}/chapters`),
+        ]);
+        if (cancelled) return;
+        if (storyRes.ok) setStory((await storyRes.json()) as StoryDetail);
+        if (chaptersRes.ok) {
+          const d = (await chaptersRes.json()) as { chapters: ChapterSummary[] };
+          setChapters(d.chapters ?? []);
+        }
+      } catch { /* ignore */ } finally {
+        if (!cancelled) setIsBaseLoading(false);
+      }
+    }
+    loadBase();
+    return () => { cancelled = true; };
+  }, [storyId]);
+
+  // ── 챕터 상세 + 스탯/엔딩 로딩 ──
   useEffect(() => {
     if (!chapterId) return;
     let cancelled = false;
-    async function load() {
+    async function loadChapter() {
+      setIsLoading(true);
+      setLoadError(null);
       try {
-        const [storyRes, chapterRes, chaptersRes, statsRes, endingsRes] = await Promise.all([
-          fetch(`/api/stories/${storyId}`),
+        const [chapterRes, statsRes, endingsRes] = await Promise.all([
           fetch(`/api/stories/${storyId}/chapters/${chapterId}`),
-          fetch(`/api/stories/${storyId}/chapters`),
           fetch(`/api/stories/${storyId}/stats`),
           fetch(`/api/stories/${storyId}/endings`),
         ]);
         if (cancelled) return;
-        if (!storyRes.ok || !chapterRes.ok) {
-          setLoadError("스토리 또는 챕터를 불러올 수 없습니다.");
+        if (!chapterRes.ok) {
+          setLoadError("챕터를 불러올 수 없습니다.");
           return;
         }
-        const storyData = (await storyRes.json()) as StoryDetail;
-        const chapterData = (await chapterRes.json()) as ChapterDetail;
-        const chaptersData = chaptersRes.ok ? (await chaptersRes.json()) as { chapters: ChapterSummary[] } : { chapters: [] };
-        const statsData = statsRes.ok ? (await statsRes.json()) as { statDefs: StatDef[] } : { statDefs: [] };
-        const endingsData = endingsRes.ok ? (await endingsRes.json()) as { endings: EndingDef[] } : { endings: [] };
-        if (cancelled) return;
-        setStory(storyData);
-        setChapter(chapterData);
-        setChapters(chaptersData.chapters);
-        setStatDefs(statsData.statDefs);
-        setEndingDefs(endingsData.endings);
+        setChapter((await chapterRes.json()) as ChapterDetail);
+        if (statsRes.ok) {
+          const d = (await statsRes.json()) as { statDefs: StatDef[] };
+          setStatDefs(d.statDefs);
+        }
+        if (endingsRes.ok) {
+          const d = (await endingsRes.json()) as { endings: EndingDef[] };
+          setEndingDefs(d.endings);
+        }
       } catch (err) {
         if (!cancelled) {
           console.error("[StoryPlayPage]", err);
@@ -606,15 +558,13 @@ export default function StoryPlayPage() {
         if (!cancelled) setIsLoading(false);
       }
     }
-    setIsLoading(true);
-    setLoadError(null);
-    load();
+    loadChapter();
     return () => { cancelled = true; };
   }, [storyId, chapterId]);
 
-  // ── 첫 챕터 리다이렉트 ──
+  // ── 첫 챕터 리다이렉트 (프롤로그 읽은 후에만) ──
   useEffect(() => {
-    if (!chapterId && chapters.length > 0) {
+    if (!chapterId && chapters.length > 0 && (prologueRead || !story?.prologue)) {
       try {
         const saved = localStorage.getItem(lsProgressKey(storyId));
         if (saved) {
@@ -627,59 +577,12 @@ export default function StoryPlayPage() {
       } catch { /* ignore */ }
       router.replace(`/story/${storyId}/play?chapter=${chapters[0].id}`);
     }
-  }, [chapterId, chapters, storyId, router]);
+  }, [chapterId, chapters, storyId, router, prologueRead, story]);
 
-  // ── 이전 플레이 메시지 더 불러오기 ──
-  const fetchMorePlayMessages = useCallback(async () => {
-    if (!hasMorePlayMsgs || isFetchingMorePlay || !nextPlayMsgCursor || !playSessionId) return;
-    setIsFetchingMorePlay(true);
-    const container = playScrollRef.current;
-    const prevScrollHeight = container?.scrollHeight ?? 0;
-    try {
-      const res = await fetch(`/api/play-sessions/${playSessionId}/messages?cursor=${nextPlayMsgCursor}&limit=30`);
-      if (!res.ok) return;
-      const data: {
-        messages: Array<{ id: string; role: string; content: string; choices: string[] | null; createdAt: string }>;
-        hasMore: boolean;
-        nextCursor: string | null;
-      } = await res.json();
-      const newMsgs = data.messages.map((m) => ({
-        id: m.id,
-        role: m.role as "USER" | "ASSISTANT",
-        content: m.content,
-        choices: m.choices ?? undefined,
-        createdAt: m.createdAt,
-      }));
-      setPlayMessages((prev) => [...newMsgs, ...prev]);
-      setHasMorePlayMsgs(data.hasMore);
-      setNextPlayMsgCursor(data.nextCursor);
-      requestAnimationFrame(() => {
-        if (!container) return;
-        container.scrollTop = container.scrollHeight - prevScrollHeight;
-      });
-    } finally {
-      setIsFetchingMorePlay(false);
-    }
-  }, [hasMorePlayMsgs, isFetchingMorePlay, nextPlayMsgCursor, playSessionId]);
-
-  // ── 스크롤 최상단 감지 ──
+  // ── 자동 스크롤 ──
   useEffect(() => {
-    const container = playScrollRef.current;
-    if (!container) return;
-    const handleScroll = () => {
-      if (container.scrollTop < 80 && hasMorePlayMsgs && !isFetchingMorePlay) {
-        fetchMorePlayMessages();
-      }
-    };
-    container.addEventListener("scroll", handleScroll, { passive: true });
-    return () => container.removeEventListener("scroll", handleScroll);
-  }, [hasMorePlayMsgs, isFetchingMorePlay, fetchMorePlayMessages]);
-
-  // ── 자동 스크롤 (더 불러오는 중에는 금지) ──
-  useEffect(() => {
-    if (isFetchingMorePlay) return;
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [playMessages, isSending, isFetchingMorePlay]);
+  }, [playMessages, isSending]);
 
   // ── 첫 턴 자동 호출 ──
   useEffect(() => {
@@ -823,7 +726,6 @@ export default function StoryPlayPage() {
         let updatedCustomStats: Record<string, number> = customStats;
         let endingId: string | undefined;
         let matchedMediaUrl: string | undefined;
-        let chapterEndFromAI = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -843,7 +745,6 @@ export default function StoryPlayPage() {
                 customStats?: Record<string, number>;
                 endingId?: string;
                 mediaUrl?: string;
-                chapterEnd?: boolean;
                 message?: string;
               };
               if (evt.type === "chunk" && evt.text) {
@@ -857,7 +758,6 @@ export default function StoryPlayPage() {
                 if (evt.customStats) updatedCustomStats = evt.customStats;
                 if (evt.endingId) endingId = evt.endingId;
                 if (evt.mediaUrl) matchedMediaUrl = evt.mediaUrl;
-                if (evt.chapterEnd) chapterEndFromAI = true;
               } else if (evt.type === "error") {
                 setPlayMessages((prev) => prev.filter((m) => m.id !== streamingId));
                 return;
@@ -921,24 +821,6 @@ export default function StoryPlayPage() {
         if (endingId) {
           const ending = endingDefs.find((e) => e.id === endingId);
           if (ending) setTriggeredEnding(ending);
-        }
-
-        // 챕터 전환 제안: AI 시그널 or 15턴 배수
-        if (!endingId) {
-          const currentIdx = chapters.findIndex((c) => c.id === chapter?.id);
-          const hasNextChapter = currentIdx >= 0 && currentIdx < chapters.length - 1;
-          if (chapterEndFromAI || newTurn % 15 === 0) {
-            setChapterEndIsAiSignal(chapterEndFromAI);
-            setShowChapterEndModal(true);
-            // 모달이 뜨면 자동재생 일시 중단
-            if (isAutoPlayingRef.current) {
-              isAutoPlayingRef.current = false;
-              setIsAutoPlaying(false);
-              setAutoPlayRemaining(0);
-            }
-            // 마지막 챕터면 모달 없이 조용히 무시
-            if (!hasNextChapter) setShowChapterEndModal(false);
-          }
         }
 
         saveProgress(chapterId ?? "");
@@ -1066,9 +948,79 @@ export default function StoryPlayPage() {
   // 렌더링
   // ─────────────────────────────────────────────
 
+  if (isBaseLoading) return <LoadingSkeleton />;
+  if (!story) return <ErrorScreen message="스토리를 불러올 수 없습니다." />;
+
+  // ── 0화: 프롤로그 뷰 ──
+  if (story.prologue && !prologueRead) {
+    return (
+      <>
+        {showStartModal && (
+          <StartSettingsModal storyTitle={story.title} genre={story.genre ?? []} onConfirm={handleSetupConfirm} />
+        )}
+        <div className="fixed top-14 bottom-0 md:left-60 right-0 flex justify-center bg-bg z-10 overflow-hidden">
+          <div className="w-full flex flex-col overflow-hidden" style={{ maxWidth: "900px" }}>
+            <header className="h-14 bg-bg2 border-b border-bg3 flex items-center px-4 gap-3 shrink-0">
+              <button type="button" onClick={() => router.push(`/stories/${storyId}`)} aria-label="뒤로"
+                className="w-8 h-8 flex items-center justify-center text-t2 hover:text-t1 transition-colors rounded-lg hover:bg-bg3 shrink-0">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg>
+              </button>
+              <div className="flex-1 min-w-0">
+                <p className="text-t1 font-semibold text-sm truncate">
+                  {story.title}
+                  <span className="text-t2 font-normal"> — 0화: 프롤로그</span>
+                </p>
+              </div>
+            </header>
+            <div className="flex-1 overflow-y-auto scrollbar-hide">
+              <article className="px-6 py-8 max-w-2xl mx-auto">
+                <div className="flex items-center gap-3 mb-8">
+                  <div className="w-px h-8 bg-red/60" />
+                  <div>
+                    <p className="text-xs font-semibold text-t2 uppercase tracking-widest mb-0.5">Prologue</p>
+                    <h2 className="text-t1 font-bold text-xl">0화. 프롤로그</h2>
+                  </div>
+                </div>
+                <div className="text-t2 leading-9 text-sm whitespace-pre-wrap">
+                  {parseStoryMarkdown(story.prologue)}
+                </div>
+              </article>
+            </div>
+            <div className="border-t border-bg3 bg-bg shrink-0 px-6 py-4 flex justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setPrologueRead(true);
+                  try { localStorage.setItem(lsPrologueKey(storyId), "true"); } catch { /* ignore */ }
+                  if (chapters.length > 0) {
+                    try {
+                      const saved = localStorage.getItem(lsProgressKey(storyId));
+                      if (saved) {
+                        const progress = JSON.parse(saved) as PlayProgress;
+                        if (progress.lastChapterId) {
+                          router.replace(`/story/${storyId}/play?chapter=${progress.lastChapterId}`);
+                          return;
+                        }
+                      }
+                    } catch { /* ignore */ }
+                    router.replace(`/story/${storyId}/play?chapter=${chapters[0].id}`);
+                  }
+                }}
+                className="flex items-center gap-2 px-8 py-3 bg-red hover:bg-red/80 text-white font-semibold text-sm rounded-xl transition-colors"
+              >
+                1화 시작
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6" /></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   if (isLoading) return <LoadingSkeleton />;
   if (loadError) return <ErrorScreen message={loadError} />;
-  if (!chapter || !story) return <ErrorScreen message="챕터를 불러올 수 없습니다." />;
+  if (!chapter) return <ErrorScreen message="챕터를 불러올 수 없습니다." />;
 
   const hasCustomStats = statDefs.length > 0;
   const mainMarginRight = (statusPanelOpen || customStatPanelOpen) ? "256px" : "0";
@@ -1083,16 +1035,6 @@ export default function StoryPlayPage() {
       {/* 엔딩 모달 */}
       {triggeredEnding && (
         <EndingModal ending={triggeredEnding} onClose={() => setTriggeredEnding(null)} />
-      )}
-
-      {/* 챕터 전환 제안 모달 */}
-      {showChapterEndModal && (
-        <ChapterEndModal
-          hasNext={hasNext}
-          isAiSignal={chapterEndIsAiSignal}
-          onConfirm={() => { setShowChapterEndModal(false); navigateChapter("next"); }}
-          onCancel={() => setShowChapterEndModal(false)}
-        />
       )}
 
       {/* 커스텀 스탯 패널 (있으면 우선 표시) */}
@@ -1159,7 +1101,7 @@ export default function StoryPlayPage() {
           {story.playGuide && <PlayGuidePanel guide={story.playGuide} />}
 
           {/* ── 본문 + 대화 (스크롤) ── */}
-          <div ref={playScrollRef} className="flex-1 overflow-y-auto scrollbar-hide">
+          <div className="flex-1 overflow-y-auto scrollbar-hide">
             <article className="px-6 py-8">
               <h2 className="text-t1 font-bold text-lg mb-6">{chapter.orderIndex}화. {chapter.title}</h2>
               <div className="text-t2 leading-8 text-sm whitespace-pre-wrap">
@@ -1167,28 +1109,9 @@ export default function StoryPlayPage() {
               </div>
             </article>
 
-            {/* 프롤로그 표시 */}
-            {story.prologue && !prologueRead && playMessages.length === 0 && (
-              <div className="mx-6 mb-4 bg-bg2/80 border border-bg3 rounded-2xl p-5 flex flex-col gap-3">
-                <p className="text-xs font-semibold text-t2 uppercase tracking-wider">Prologue</p>
-                <div className="text-sm text-t1 leading-relaxed whitespace-pre-wrap">
-                  {parseStoryMarkdown(story.prologue)}
-                </div>
-                <button type="button" onClick={() => setPrologueRead(true)}
-                  className="self-end text-xs px-4 py-1.5 bg-red/20 hover:bg-red/30 text-red rounded-lg transition-colors">
-                  계속하기 →
-                </button>
-              </div>
-            )}
-
             <div className="border-t border-bg3 mx-6" />
 
             <div className="px-4 py-4 space-y-4">
-              {isFetchingMorePlay && (
-                <div className="flex justify-center py-3">
-                  <div className="w-4 h-4 border-2 border-t-transparent border-[var(--t2)] rounded-full animate-spin" />
-                </div>
-              )}
               {playMessages.length === 0 && !isSending && !showStartModal && (
                 <div className="text-center py-6">
                   <p className="text-xs text-t2 mb-2">이야기에 참여해보세요.</p>

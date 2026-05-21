@@ -5,10 +5,17 @@
 // requireAuth는 클라이언트에서 세션 없으면 /login 리다이렉트로 처리
 import { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useSession, signOut } from "next-auth/react";
 import useSWR from "swr";
 import Link from "next/link";
+import Image from "next/image";
 import { MyItemRow } from "@/components/ui/MyItemRow";
+import {
+  NicknameModal,
+  PasswordModal,
+  ProfileEditModal,
+  DeleteAccountModal,
+} from "@/components/ui/UserProfileModals";
 
 // ─────────────────────────────────────────────
 // 타입
@@ -69,6 +76,16 @@ const fetcher = async (url: string) => {
 };
 
 // ─────────────────────────────────────────────
+// 유저 프로필 타입
+// ─────────────────────────────────────────────
+type UserProfile = {
+  id: string;
+  nickname: string;
+  bio: string | null;
+  profileImage: string | null;
+};
+
+// ─────────────────────────────────────────────
 // 탭 타입
 // ─────────────────────────────────────────────
 type Tab = "stories" | "characters";
@@ -96,10 +113,19 @@ function SkeletonRow() {
 // ─────────────────────────────────────────────
 // 메인 페이지 컴포넌트
 // ─────────────────────────────────────────────
+type ModalType = "nickname" | "password" | "profile" | "delete" | null;
+
 export default function MyPage() {
-  const { status } = useSession();
+  const { status, update: updateSession } = useSession();
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<Tab>("stories");
+  const [activeModal, setActiveModal] = useState<ModalType>(null);
+
+  const { data: profileData, mutate: mutateProfile } = useSWR<{ user: UserProfile }>(
+    status === "authenticated" ? "/api/users/me/profile" : null,
+    fetcher
+  );
+  const profile = profileData?.user;
 
   // 미인증 시 /login 리다이렉트
   if (status === "unauthenticated") {
@@ -109,6 +135,104 @@ export default function MyPage() {
 
   return (
     <div className="max-w-3xl mx-auto px-4 md:px-6 py-6 md:py-8">
+
+      {/* 프로필 섹션 */}
+      <div className="bg-bg2 rounded-2xl px-5 py-5 mb-6 flex flex-col sm:flex-row items-center sm:items-start gap-4">
+        {/* 아바타 */}
+        <button
+          type="button"
+          onClick={() => setActiveModal("profile")}
+          className="relative w-16 h-16 rounded-full overflow-hidden bg-bg3 border-2 border-bg3 hover:border-red/40 transition-colors shrink-0 group"
+        >
+          {profile?.profileImage ? (
+            <Image src={profile.profileImage} alt="프로필" fill className="object-cover" unoptimized />
+          ) : (
+            <span className="w-full h-full flex items-center justify-center text-2xl font-bold text-t3">
+              {profile?.nickname?.charAt(0).toUpperCase() ?? "?"}
+            </span>
+          )}
+          <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+            </svg>
+          </span>
+        </button>
+
+        {/* 닉네임 / 자기소개 */}
+        <div className="flex-1 min-w-0 text-center sm:text-left">
+          <p className="text-base font-semibold text-t1 truncate">{profile?.nickname ?? "…"}</p>
+          <p className="text-xs text-t3 mt-0.5 line-clamp-2">{profile?.bio || "자기소개를 작성해보세요"}</p>
+          {/* 편집 버튼들 */}
+          <div className="flex flex-wrap gap-1.5 mt-3 justify-center sm:justify-start">
+            <button
+              type="button"
+              onClick={() => setActiveModal("profile")}
+              className="text-xs text-t2 hover:text-t1 px-2.5 py-1 rounded-lg bg-bg3 transition-colors"
+            >
+              프로필 편집
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveModal("nickname")}
+              className="text-xs text-t2 hover:text-t1 px-2.5 py-1 rounded-lg bg-bg3 transition-colors"
+            >
+              닉네임 변경
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveModal("password")}
+              className="text-xs text-t2 hover:text-t1 px-2.5 py-1 rounded-lg bg-bg3 transition-colors"
+            >
+              비밀번호 변경
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveModal("delete")}
+              className="text-xs text-red/70 hover:text-red px-2.5 py-1 rounded-lg bg-bg3 transition-colors"
+            >
+              회원 탈퇴
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 모달 */}
+      {activeModal === "nickname" && profile && (
+        <NicknameModal
+          currentNickname={profile.nickname}
+          onClose={() => setActiveModal(null)}
+          onSuccess={async (newNickname) => {
+            await mutateProfile();
+            await updateSession({ name: newNickname });
+            setActiveModal(null);
+          }}
+        />
+      )}
+      {activeModal === "password" && (
+        <PasswordModal
+          onClose={() => setActiveModal(null)}
+          onSuccess={() => setActiveModal(null)}
+        />
+      )}
+      {activeModal === "profile" && profile && (
+        <ProfileEditModal
+          currentBio={profile.bio ?? ""}
+          currentImage={profile.profileImage}
+          onClose={() => setActiveModal(null)}
+          onSuccess={async () => {
+            await mutateProfile();
+            setActiveModal(null);
+          }}
+        />
+      )}
+      {activeModal === "delete" && (
+        <DeleteAccountModal
+          onClose={() => setActiveModal(null)}
+          onSuccess={() => signOut({ callbackUrl: "/" })}
+        />
+      )}
+
       {/* 페이지 헤더 */}
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-xl font-bold text-t1">내 작품</h1>
